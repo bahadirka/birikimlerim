@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c"
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 82; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 83; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:83, t:"2026-12-02", n:["Dekontan ekle: TEB fon alım/satım dekontunun ekran görüntüsünü seçin; fon kodu, pay adedi, birim fiyat, tutar, valör ve işlem no okunur, kaydetmeden önce kontrol edilir","Alışta TEB'e yeni lot eklenir; satışta TEB paylarından düşülür. Aynı işlem no ve valör ikinci kez eklenmez","↩ Son dekont eklemesini geri al (14 gün); isteğe bağlı olarak TL nakit bakiyesinden düşme/ekleme"]},
   {s:82, t:"2026-11-30", n:["BES ekran okuma düzeltmesi: üstteki \"Toplam Birikim\" artık hiçbir sözleşmeye yazılmaz; tutarı okunamayan sözleşme güncellenmez ve uyarı verilir","BES: ekran görüntüsüyle yapılan son güncelleme \"↩ Son BES güncellemesini geri al\" ile geri alınabilir (14 gün)"]},
   {s:81, t:"2026-11-18", n:["Ekle ekranında \"🔗 Panodan yapıştır ve ekle\": Claude'un gönderdiği bağlantıyı ana ekrandaki uygulamada doğrudan ekleyin (Safari'ye gerek yok)"]},
   {s:80, t:"2026-11-18", n:["İçe aktarma bağlantısı uygulama zaten açıkken de çalışır (\"Portföye eklensin mi?\" penceresi hemen açılır)"]},
@@ -2088,6 +2089,163 @@ document.addEventListener("click", async e => {
     delete S.besGeriAl; render(); await kaydet(); toast(`${n} BES sözleşmesi önceki haline döndü`);
   }
 }, true);
+/* ============ Dekontan ekle (TEB fon alım/satım dekontu) ============ */
+let dekontOcr = null;   // {durum:"okunuyor"|"hazir"|"hata", ilerleme, hata, v:{teb,yon,kod,adet,birim,toplam,valor,no,nakit}}
+const dekontGeriVar = () => !!(S?.dekontGeriAl && Date.now() - S.dekontGeriAl.t < 14*864e5);
+const trSayi = s => s==null ? null : (() => { let t = String(s).replace(/\s/g,""); if (!t) return null; if (t.includes(",")) t = t.replace(/\./g,"").replace(",","."); const n = parseFloat(t); return isNaN(n) ? null : n; })();
+function dekontTarih(s){ const m = String(s||"").match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/); if (!m) return null; const y = m[3].length===2 ? "20"+m[3] : m[3]; return `${y}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`; }
+/* Dekont metninden alanları çıkarır; "1275.504,00" → 1275504 (nokta binlik, virgül ondalık), "0.235201" → 0.235201 */
+function dekontCoz(metin){
+  const t = String(metin||"").replace(/ /g, " ");
+  const bul = re => { const m = t.match(re); return m ? m[1] : null; };
+  const pay = t.match(/(\d{2,})\s*Pay\s+([A-ZÇĞİÖŞÜ0-9]{2,8})\s*[-–—]/i);
+  const yon = /A[çc][ıi]klama\s*:?\s*Fon\s*Sat/i.test(t) ? "satis" : /A[çc][ıi]klama\s*:?\s*Fon\s*Al/i.test(t) ? "alis" : null;
+  return {
+    teb: /\bTEB\b|T[üu]rk\s*Ekonomi\s*Bankas/i.test(t),
+    yon,
+    kod: pay ? pay[2].toUpperCase() : null,
+    adet: trSayi(bul(/Fon\s*adedi\s*:?\s*([\d.,]+)/i) ?? (pay ? pay[1] : null)),
+    birim: trSayi(bul(/Birim\s*Fiyat[ıi]\s*:?\s*([\d.,]+)/i)),
+    toplam: trSayi(bul(/(?:Al[ıi]ş|Sat[ıi]ş)\s*bedeli\s*,?\s*(?:TL)?\s*([\d.,]+)/i)),
+    valor: dekontTarih(bul(/Val[öo]r\s*:?\s*([\d.\/\-]+)/i)),
+    no: bul(/[sşSŞ]lem\s*No\s*:?\s*(\d{4,})/i),
+    nakit: false
+  };
+}
+const tebLotlar = kod => S.assets.filter(a => a.type==="fon" && !a.hesap && String(a.symbol||"").toUpperCase()===kod && /\bTEB\b/i.test(a.konumNot||""))
+  .sort((x,y) => String(x.date||"").localeCompare(String(y.date||"")));
+const nakitHedef = () => S.assets.filter(a => a.type==="nakit" && (a.cur||"TRY")==="TRY").sort((x,y) => (+y.qty||0) - (+x.qty||0))[0] || null;
+/* Kaydetmeden önce kontrol: eksik, tutmayan, tekrar eden ya da yetersiz bakiye varsa sorun listesi döner */
+function dekontDogrula(v){
+  const p = [];
+  if (!v.teb) p.push("Dekont TEB'e ait olarak okunamadı");
+  if (!v.yon) p.push("İşlem türünü (alış/satış) seçin");
+  if (!v.kod) p.push("Fon kodu okunamadı");
+  if (!(v.adet > 0)) p.push("Pay adedi okunamadı");
+  if (!(v.birim > 0)) p.push("Birim fiyatı okunamadı");
+  if (!(v.toplam > 0)) p.push("Tutar okunamadı");
+  if (!v.valor) p.push("Valör tarihi okunamadı");
+  if (!v.no) p.push("İşlem numarası okunamadı");
+  if (p.length) return p;
+  const hesap = v.adet * v.birim;
+  if (Math.abs(hesap - v.toplam) > Math.max(1, v.adet * 1e-6)) p.push(`Adet × birim fiyat (${fN2.format(hesap)}) toplamla (${fN2.format(v.toplam)}) tutmuyor`);
+  if ((S.dekontlar||[]).some(d => d.no===v.no && d.valor===v.valor)) p.push("Bu dekont (işlem no ve valör) daha önce eklenmiş");
+  const pay = tebLotlar(v.kod).reduce((x,a) => x + (+a.qty||0), 0);
+  if (v.yon==="satis" && pay < v.adet - 1e-6) p.push(`TEB'de ${v.kod} için yeterli pay yok (${fN.format(pay)} var)`);
+  if (v.nakit){ const n = nakitHedef(); if (!n) p.push("TL nakit kaydı yok; nakit seçeneğini kapatın");
+    else if (v.yon==="alis" && (+n.qty||0) < v.toplam - 1e-6) p.push(`TL nakit yetersiz (${fTL2n.format(+n.qty||0)} var)`); }
+  return p;
+}
+function dekontKontrolHTML(v){
+  const p = dekontDogrula(v);
+  let h = p.length ? p.map(x => `<div class="neg" style="font-size:13px">⚠ ${esc(x)}</div>`).join("") : `<div class="pos" style="font-size:13px;font-weight:600">✓ Değerler tutuyor, kaydedilebilir</div>`;
+  const f = v.kod && canli?.fon?.[v.kod];
+  if (f && v.birim){ const fark = (v.birim/f.p - 1) * 100;
+    h += `<div class="muted" style="font-size:12px;margin-top:4px">TEFAS: ${fN6tl.format(f.p)}${f.t?` (${new Date(f.t).toLocaleDateString("tr-TR")})`:""} · dekont birim fiyatı ${yuzde(fark,2)}</div>`;
+    if (Math.abs(fark) > 3) h += `<div class="neg" style="font-size:12px">⚠ Birim fiyat TEFAS'tan %3'ten fazla farklı; kod veya tarih yanlış olabilir.</div>`;
+  } else if (v.kod) h += `<div class="muted" style="font-size:12px;margin-top:4px">TEFAS'ta ${esc(v.kod)} bulunamadı; kayıt dekont birim fiyatıyla yapılır.</div>`;
+  return h;
+}
+function dekontOku(){   // formdaki değerleri duruma yaz
+  const g = n => document.querySelector(`#dekontPencere [data-dk="${n}"]`); const v = dekontOcr.v;
+  v.yon = g("yon").value || null; v.kod = (g("kod").value||"").trim().toUpperCase() || null;
+  v.adet = sayi(g("adet").value); v.birim = sayi(g("birim").value); v.toplam = sayi(g("toplam").value);
+  v.valor = g("valor").value || null; v.no = (g("no").value||"").trim() || null; v.nakit = g("nakit").checked;
+}
+async function dekontOcrBasla(dosya){
+  dekontOcr = {durum:"okunuyor", ilerleme:"Yazı tanıma hazırlanıyor…"}; dekontOcrCiz();
+  try {
+    await tesseractYukle();
+    const w = await Tesseract.createWorker("eng");
+    dekontOcr.ilerleme = "Dekont okunuyor…"; dekontOcrCiz();
+    const { data } = await w.recognize(dosya);
+    await w.terminate();
+    const r = dekontCoz(data.text), {teb, ...alanlar} = r;
+    dekontOcr = {durum:"hazir", v:{teb, ...alanlar}};
+  } catch(e){ dekontOcr = {durum:"hata", hata: e?.message || String(e)}; }
+  dekontOcrCiz();
+}
+function dekontOcrCiz(){
+  let w = document.getElementById("dekontPencere");
+  if (!dekontOcr){ w?.remove(); return; }
+  if (!w){ w = document.createElement("div"); w.id = "dekontPencere"; w.className = "gp"; document.body.appendChild(w); }
+  const O = dekontOcr; let govde;
+  if (O.durum==="okunuyor") govde = `<p class="muted" style="margin:16px 0">⏳ ${esc(O.ilerleme)}</p><p class="muted" style="font-size:12px">Yazı tanıma telefonunuzda çalışır; görüntü hiçbir yere gönderilmez. İlk seferde ~10 MB indirilir.</p>`;
+  else if (O.durum==="hata") govde = `<p class="neg">${esc(O.hata)}</p>`;
+  else {
+    const v = O.v, val = x => x==null || x==="" ? "" : esc(String(x));
+    govde = `<p class="muted" style="font-size:12px;margin:0 0 8px">Okunan değerleri kontrol edin, yanlış olanı düzeltin. Sorunlu değerle kaydedilmez.</p>
+      <label>İşlem türü</label><select data-dk="yon"><option value="">Seçin</option><option value="alis" ${v.yon==="alis"?"selected":""}>Fon alışı</option><option value="satis" ${v.yon==="satis"?"selected":""}>Fon satışı</option></select>
+      <label>Fon kodu</label><input data-dk="kod" autocapitalize="characters" value="${val(v.kod)}">
+      <label>Pay adedi</label><input data-dk="adet" inputmode="decimal" value="${val(v.adet)}">
+      <label>Birim pay fiyatı (TL)</label><input data-dk="birim" inputmode="decimal" value="${val(v.birim)}">
+      <label>Toplam tutar (TL)</label><input data-dk="toplam" inputmode="decimal" value="${val(v.toplam)}">
+      <label>Valör tarihi</label><input data-dk="valor" type="date" value="${val(v.valor)}">
+      <label>İşlem no</label><input data-dk="no" inputmode="numeric" value="${val(v.no)}">
+      <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-dk="nakit" ${v.nakit?"checked":""} style="width:auto;margin:0"> TL nakit bakiyesinden düş (alış) / ekle (satış)</label>
+      <div id="dekontKontrol" style="margin:10px 0">${dekontKontrolHTML(v)}</div>
+      <button class="btn" data-dekont="kaydet">Kaydet</button>`;
+  }
+  w.innerHTML = `<div class="gp-kart" role="dialog" aria-label="Dekontan ekle"><div class="gp-ust"><b style="flex:1">📄 Dekontan ekle</b><button class="iconbtn" data-dekont="kapat" aria-label="Kapat">✕</button></div>${govde}</div>`;
+}
+async function dekontKaydet(){
+  if (!dekontOcr || dekontOcr.durum!=="hazir") return;
+  if (document.getElementById("dekontPencere")) dekontOku();
+  const v = dekontOcr.v, p = dekontDogrula(v);
+  if (p.length){ dekontOcrCiz(); toast(p[0]); return; }
+  const G = {t: Date.now(), ekle:null, azalt:[], silinen:[], nakit:null, kayit:{no:v.no, valor:v.valor}};
+  if (v.yon==="alis"){
+    const yeni = {id: crypto.randomUUID(), type:"fon", symbol:v.kod, qty:v.adet, cost:v.toplam, costTip:"toplam", costCur:"TRY",
+      date:v.valor, konum:"araci", konumNot:"TEB", manualPrice:v.birim, fiyatCur:"TRY", priceDate:v.valor};
+    S.assets.push(yeni); G.ekle = yeni.id;
+  } else {   // satış: TEB paylarından en eski lottan düş
+    let kalan = v.adet;
+    for (const a of tebLotlar(v.kod)){
+      if (kalan <= 1e-9) break;
+      const q = +a.qty || 0, al = Math.min(q, kalan), yq = q - al;
+      if (yq <= 1e-9){ G.silinen.push(JSON.parse(JSON.stringify(a))); S.assets = S.assets.filter(x => x.id!==a.id); }
+      else { G.azalt.push({id:a.id, qty:a.qty, cost:a.cost}); if ((a.costTip||"toplam")==="toplam" && sayi(a.cost)!=null) a.cost = sayi(a.cost) * yq / q; a.qty = yq; }
+      kalan -= al;
+    }
+  }
+  if (v.nakit){ const n = nakitHedef(); G.nakit = {id:n.id, qty:n.qty}; n.qty = (+n.qty||0) + (v.yon==="satis" ? v.toplam : -v.toplam); }
+  S.dekontlar = [...(S.dekontlar||[]), {no:v.no, valor:v.valor, yon:v.yon, kod:v.kod, adet:v.adet, birim:v.birim, toplam:v.toplam}];
+  S.dekontGeriAl = G;
+  dekontOcr = null; dekontOcrCiz(); draft = null; filtre = "fon"; tab = "varlik"; render(); window.scrollTo(0,0);
+  await kaydet();
+  toast(`${v.yon==="alis"?"Alım":"Satış"} dekontu kaydedildi · ${fN.format(v.adet)} pay`);
+}
+async function dekontGeriAlIslem(){
+  const G = S.dekontGeriAl; if (!G || !dekontGeriVar()) return;
+  if (!confirm(`${new Date(G.t).toLocaleString("tr-TR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})} tarihli dekont eklemesi geri alınsın mı?`)) return;
+  if (G.ekle) S.assets = S.assets.filter(a => a.id!==G.ekle);
+  for (const k of G.azalt){ const a = S.assets.find(x => x.id===k.id); if (a){ a.qty = k.qty; a.cost = k.cost; } }
+  for (const s of G.silinen){ if (!S.assets.some(x => x.id===s.id)) S.assets.push(s); }
+  if (G.nakit){ const n = S.assets.find(x => x.id===G.nakit.id); if (n) n.qty = G.nakit.qty; }
+  const i = (S.dekontlar||[]).map(d => d.no===G.kayit.no && d.valor===G.kayit.valor).lastIndexOf(true);
+  if (i >= 0) S.dekontlar.splice(i, 1);
+  delete S.dekontGeriAl; render(); await kaydet(); toast("Dekont eklemesi geri alındı");
+}
+function dekontDugme(){
+  return `<button class="btn ghost" data-dekont="dosya" style="margin:0 0 10px">📄 Dekontan ekle (TEB)</button>${dekontGeriVar() ? `<button class="btn ghost" data-dekont="geri" style="margin:0 0 10px">↩ Son dekont eklemesini geri al <span class="muted" style="font-size:12px">(${new Date(S.dekontGeriAl.t).toLocaleDateString("tr-TR")})</span></button>` : ""}`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-dekont]"); if (!b) return; e.stopPropagation(); e.preventDefault();
+  const k = b.dataset.dekont;
+  if (k==="dosya"){
+    let i = document.getElementById("dekontDosya");
+    if (!i){ i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.id = "dekontDosya"; i.style.display = "none"; document.body.appendChild(i);
+      i.addEventListener("change", () => { const f = i.files[0]; i.value = ""; if (f) dekontOcrBasla(f); }); }
+    i.click(); return;
+  }
+  if (k==="kapat"){ dekontOcr = null; dekontOcrCiz(); return; }
+  if (k==="kaydet"){ await dekontKaydet(); return; }
+  if (k==="geri") await dekontGeriAlIslem();
+}, true);
+["input","change"].forEach(ev => document.addEventListener(ev, e => {
+  if (!dekontOcr || dekontOcr.durum!=="hazir" || !e.target.closest?.("#dekontPencere")) return;
+  dekontOku(); document.getElementById("dekontKontrol").innerHTML = dekontKontrolHTML(dekontOcr.v);
+}));
 function kivilcim(seri, yon){
   if (!seri || seri.length < 3) return "";
   const mn = Math.min(...seri), mx = Math.max(...seri), rg = (mx-mn) || 1, W=160, H=48;
@@ -2647,7 +2805,7 @@ function varliklar(){
     const besDugme = k==="bes" && l.some(a=>a.hesap) ? `<button class="btn ghost" data-besocr="1" style="margin:0 0 10px">📸 Ekran görüntüsünden güncelle</button>${S.besGeriAl && Date.now()-S.besGeriAl.t < 14*864e5 ? `<button class="btn ghost" data-bocr="geri" style="margin:0 0 10px">↩ Son BES güncellemesini geri al <span class="muted" style="font-size:12px">(${new Date(S.besGeriAl.t).toLocaleDateString("tr-TR")})</span></button>` : ""}` : "";
     const ks = KURUM_TIPLER.includes(k) ? kurumListe(k, l) : l, gT = KURUM_TIPLER.includes(k) || k==="bes" ? gunlukTop(ks) : null;
     const bugunSatir = gT==null ? "" : `<div class="muted" style="font-size:13px;margin:-4px 2px 8px">Bugün: <b class="${gT>=0?"pos":"neg"}">${gizli?"••••":(gT>=0?"+":"−")+para(Math.abs(gT))}</b>${(()=>{ const v = toplam(ks).v; return v && !gizli ? ` <span class="${gT>=0?"pos":"neg"}">(${yuzde(gT/(v-gT)*100,2)})</span>` : ""; })()}</div>`;
-    return `<h2>${TYPES[k].ad} · ${para(toplam(l).v)}${usdT?` · ${para(usdT, fUSD)}`:""}</h2>${bugunSatir}${besDugme}${KURUM_TIPLER.includes(k) ? kurumOzet(k, l) : ""}${filtre===k && KURUM_TIPLER.includes(k) ? isiAlan(k, l, ks) : ""}<div class="card">${siraliListe(grupla(ks)).map(gSatir).join("")}</div>${k==="bist"?bistOzet(ks):""}`;
+    return `<h2>${TYPES[k].ad} · ${para(toplam(l).v)}${usdT?` · ${para(usdT, fUSD)}`:""}</h2>${bugunSatir}${besDugme}${k==="fon" ? dekontDugme() : ""}${KURUM_TIPLER.includes(k) ? kurumOzet(k, l) : ""}${filtre===k && KURUM_TIPLER.includes(k) ? isiAlan(k, l, ks) : ""}<div class="card">${siraliListe(grupla(ks)).map(gSatir).join("")}</div>${k==="bist"?bistOzet(ks):""}`;
   }).join("");
 }
 /* BIST endeks üyeliği — Ekim–Aralık 2026 dönemi (her çeyrek güncellenir) */
@@ -2820,7 +2978,8 @@ function form(){
     <p class="muted" style="margin:4px 0 8px;font-size:13px">Ana ekrandaki uygulamada bağlantılar Safari'de açılır. Bağlantıyı sohbetten kopyalayıp burada yapıştırın.</p>
     <button class="btn ghost" data-act="iceYapistir" style="margin:0">Panodan yapıştır ve ekle</button>
     <div id="iceElle" style="display:none;margin-top:8px"><input id="iceMetin" placeholder="https://bahadirka.github.io/birikimlerim/#ice=…" autocapitalize="off" autocorrect="off"><button class="btn" data-act="iceElleEkle">Ekle</button></div></div>`;
-  return `${yapistir}<div class="card"><form id="f" autocomplete="off">
+  const dekontKart = a.id ? "" : `<div class="card"><b>📄 Dekontan ekle</b><p class="muted" style="margin:4px 0 8px;font-size:13px">TEB fon alım veya satım dekontunun ekran görüntüsünü seçin; okunan değerleri kontrol edip kaydedersiniz.</p>${dekontDugme()}</div>`;
+  return `${dekontKart}${yapistir}<div class="card"><form id="f" autocomplete="off">
     <label>Tür</label>${sel("type",Object.fromEntries(Object.entries(TYPES).map(([k,t])=>[k,t.ad])),a.type)}
     ${ozel}
     ${ba?"":`<label>Nerede duruyor?</label>${sel("konum",KONUM,a.konum)}
