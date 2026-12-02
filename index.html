@@ -226,11 +226,13 @@ const CFG = {
   apiKey: "AIzaSyD5iitZVlKEtx-sLYXlr2_mn1KYJFyiliA",
   authDomain: "birikimler-5a13e.firebaseapp.com",
   projectId: "birikimler-5a13e",
-  appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c"
+  appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
+  storageBucket: "birikimler-5a13e.firebasestorage.app"
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 83; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 84; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:84, t:"2026-12-02", n:["Gayrimenkul sekmesi: tapu bilgileri (ada, parsel, cilt, sayfa), hisse oranı, değer (elle ya da değerleme raporuyla), şerh ve notlar","Gayrimenkul konumu uydu görünümünde iğneyle işaretlenir; yol tarifi Google Maps'te açılır","Fotoğraf ve değerleme raporu eklenebilir; dosyalar şifreli olarak saklanır"]},
   {s:83, t:"2026-12-02", n:["Dekontan ekle: TEB fon alım/satım dekontunun ekran görüntüsünü seçin; fon kodu, pay adedi, birim fiyat, tutar, valör ve işlem no okunur, kaydetmeden önce kontrol edilir","Alışta TEB'e yeni lot eklenir; satışta TEB paylarından düşülür. Aynı işlem no ve valör ikinci kez eklenmez","↩ Son dekont eklemesini geri al (14 gün); isteğe bağlı olarak TL nakit bakiyesinden düşme/ekleme"]},
   {s:82, t:"2026-11-30", n:["BES ekran okuma düzeltmesi: üstteki \"Toplam Birikim\" artık hiçbir sözleşmeye yazılmaz; tutarı okunamayan sözleşme güncellenmez ve uyarı verilir","BES: ekran görüntüsüyle yapılan son güncelleme \"↩ Son BES güncellemesini geri al\" ile geri alınabilir (14 gün)"]},
   {s:81, t:"2026-11-18", n:["Ekle ekranında \"🔗 Panodan yapıştır ve ekle\": Claude'un gönderdiği bağlantıyı ana ekrandaki uygulamada doğrudan ekleyin (Safari'ye gerek yok)"]},
@@ -320,15 +322,17 @@ const ARKA_PLAN_SURESI = 60 * 1000;   // 1 dk arka planda kalırsa kilitlenir
 let FB = null, auth = null, db = null;
 if (CONFIGURED) {
   const v = "10.12.2";
-  const [appM, authM, fsM] = await Promise.all([
+  const [appM, authM, fsM, stM] = await Promise.all([
     import(`https://www.gstatic.com/firebasejs/${v}/firebase-app.js`),
     import(`https://www.gstatic.com/firebasejs/${v}/firebase-auth.js`),
-    import(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore.js`)
+    import(`https://www.gstatic.com/firebasejs/${v}/firebase-firestore.js`),
+    import(`https://www.gstatic.com/firebasejs/${v}/firebase-storage.js`)
   ]);
-  FB = { ...authM, ...fsM };
+  FB = { ...authM, ...fsM, st: stM };
   const app = appM.initializeApp(CFG);
   auth = authM.getAuth(app);
   db = fsM.getFirestore(app);
+  FB.storage = stM.getStorage(app);
 }
 
 /* ============ Şifreleme (cihazda, AES-256-GCM + PBKDF2) ============ */
@@ -431,10 +435,11 @@ const TYPES = {
   bes:{ad:"BES", renk:"#e87ba4", koyu:"#d55181"},
   mevduat:{ad:"Vadeli Mevduat", renk:"#e34948", koyu:"#e66767"},
   alacak:{ad:"Alacak", renk:"#2b8a3e"},
-  borc:{ad:"Borç", renk:"#c92a2a"}
+  borc:{ad:"Borç", renk:"#c92a2a"},
+  gayrimenkul:{ad:"Gayrimenkul", renk:"#8a6a3a", koyu:"#b08d57"}
 };
 const isBA = a => a.type==="alacak" || a.type==="borc";
-const PASTA_SIRA = ["nakit","bist","fon","altin","bes","abd","kripto","mevduat","gumus"]; // renk sırası doğrulandı; dilimler bu sırada
+const PASTA_SIRA = ["nakit","bist","fon","altin","bes","abd","kripto","mevduat","gumus","gayrimenkul"]; // renk sırası doğrulandı; dilimler bu sırada
 const renkOf = k => (matchMedia("(prefers-color-scheme: dark)").matches ? TYPES[k].koyu : TYPES[k].renk) || TYPES[k].renk;
 let filtre = null; // Varlıklar'da tek kategori
 const ALTIN = {gram24:"Gram (24 ayar)", gram22:"Gram (22 ayar)", ceyrek:"Çeyrek", yarim:"Yarım", tam:"Tam", cumhuriyet:"Cumhuriyet", ons:"Ons"};
@@ -561,6 +566,7 @@ function mevduatHesap(a){
   return {ana, oran, stopaj, gunToplam, gecen, kalan, brut, netFaiz, vadeSonu, simdi, elle: elle!=null};
 }
 const degerTL = a => {
+  if (a.type==="gayrimenkul") return gmDeger(a);
   if (a.type==="mevduat"){ const k=kurTL(a.cur); return k==null ? null : mevduatHesap(a).simdi*k; }
   const u=birimTL(a); return u==null ? null : u*(+a.qty||0); };
 function netHesap(){
@@ -2246,6 +2252,230 @@ document.addEventListener("click", async e => {
   if (!dekontOcr || dekontOcr.durum!=="hazir" || !e.target.closest?.("#dekontPencere")) return;
   dekontOku(); document.getElementById("dekontKontrol").innerHTML = dekontKontrolHTML(dekontOcr.v);
 }));
+/* ============ Gayrimenkul (tapu kaydı, hisse, değer, not, fotoğraf, değerleme raporu, konum) ============ */
+const gmOran = a => { const p = sayi(a.hPay), d = sayi(a.hPayda); return p>0 && d>0 ? p/d : 1; };   // hisse oranı; girilmemişse tam mülkiyet
+const gmDeger = a => { const d = sayi(a.deger); return d==null || d<0 ? null : d*gmOran(a); };        // sizin payınıza düşen değer
+const gmTarih = s => s ? String(s).split("-").reverse().join(".") : "";
+const gmUrlCache = new Map();
+let gmGecici = null;
+let leafletYuk = null;
+function leafletYukle(){
+  if (window.L) return Promise.resolve();
+  if (leafletYuk) return leafletYuk;
+  leafletYuk = new Promise((ok, hata) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(css);
+    const s = document.createElement("script"); s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    s.onload = ok; s.onerror = () => { leafletYuk = null; hata(new Error("Harita yüklenemedi (internet bağlantısını kontrol edin)")); };
+    document.head.appendChild(s);
+  });
+  return leafletYuk;
+}
+function gmHaritaKur(el, a, secilebilir, onSec){
+  const L = window.L, varMi = a.konumLat!=null && a.konumLng!=null;
+  const merkez = varMi ? [a.konumLat, a.konumLng] : [41.0230, 29.0150];   // Üsküdar / Selman Ağa varsayılan görünüm
+  const m = L.map(el).setView(merkez, varMi ? 18 : 17);
+  L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {maxZoom: 20, attribution: "Görüntü: Esri, Maxar, Earthstar"}).addTo(m);
+  let pin = varMi ? L.marker(merkez).addTo(m) : null;
+  if (secilebilir) m.on("click", e => { if (pin) pin.setLatLng(e.latlng); else pin = L.marker(e.latlng).addTo(m); onSec(e.latlng); });
+  return m;
+}
+async function gmMiniKur(a){
+  const el = document.getElementById("gmMini"); if (!el) return;
+  try { await leafletYukle(); gmHaritaKur(el, a, false); }
+  catch(e){ el.innerHTML = `<p class="muted" style="padding:12px;font-size:12px">${esc(e.message)}</p>`; }
+}
+async function gmKonumPencere(a){
+  gmGecici = null;
+  document.getElementById("gmPencere")?.remove();
+  const w = document.createElement("div"); w.id = "gmPencere"; w.className = "gp";
+  w.innerHTML = `<div class="gp-kart" role="dialog" aria-label="Konum"><div class="gp-ust"><b style="flex:1">📍 Konumu işaretle</b><button class="iconbtn" data-gm="kapat" aria-label="Kapat">✕</button></div>
+    <p class="muted" style="font-size:12px;margin:6px 0">Uydu görünümünde mülkün üzerine dokunun. Gerekirse yakınlaştırıp tam noktayı seçin.</p>
+    <div id="gmPencereHarita" style="height:360px;border-radius:12px;overflow:hidden"></div>
+    <div id="gmSecim" class="muted" style="font-size:12px;margin:6px 0">${a.konumLat!=null ? `Mevcut: ${a.konumLat.toFixed(6)}, ${a.konumLng.toFixed(6)}` : "Henüz nokta seçilmedi"}</div>
+    <button class="btn" data-gm="konumKaydet" data-id="${esc(a.id)}">Konumu kaydet</button></div>`;
+  document.body.appendChild(w);
+  try {
+    await leafletYukle();
+    gmHaritaKur(document.getElementById("gmPencereHarita"), a, true, ll => { gmGecici = ll; document.getElementById("gmSecim").textContent = `Seçilen: ${ll.lat.toFixed(6)}, ${ll.lng.toFixed(6)}`; });
+  } catch(e){ const h = document.getElementById("gmPencereHarita"); if (h) h.innerHTML = `<p class="neg" style="padding:12px">${esc(e.message)}</p>`; }
+}
+/* Fotoğrafı telefonda küçültür (en uzun kenar 1280 px, JPEG) */
+function gmKucult(dosya){
+  return new Promise((ok, hata) => {
+    const img = new Image(), url = URL.createObjectURL(dosya);
+    img.onload = () => {
+      const r = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      c.toBlob(b => b ? b.arrayBuffer().then(x => ok(new Uint8Array(x))) : hata(new Error("Fotoğraf işlenemedi")), "image/jpeg", 0.82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); hata(new Error("Fotoğraf okunamadı")); };
+    img.src = url;
+  });
+}
+function gmHata(e){
+  const c = String(e?.code || "");
+  if (c.includes("unauthorized")) return "Storage kuralları bu işlem için izin vermiyor";
+  if (c.includes("bucket-not-found") || c.includes("project-not-found") || c.includes("no-default-bucket")) return "Firebase Storage etkin değil (Firebase konsolunda açın)";
+  if (c.includes("quota")) return "Storage kotası doldu";
+  return e?.message || "bilinmeyen hata";
+}
+/* Dosyalar Storage'a şifreli (AES-GCM, kasa anahtarı) olarak yüklenir; sunucu içeriği okuyamaz */
+async function gmDosyaEkle(a, dosya, tur){
+  if (!FB?.st) return toast("Dosya eklemek için hesabınızla giriş yapın");
+  const foto = tur==="foto" && dosya.type.startsWith("image/");
+  if (dosya.size > (tur==="foto" ? 25e6 : 15e6)) return toast("Dosya çok büyük");
+  toast("Yükleniyor…");
+  try {
+    const bayt = foto ? await gmKucult(dosya) : new Uint8Array(await dosya.arrayBuffer());
+    const mime = foto ? "image/jpeg" : (dosya.type || "application/octet-stream");
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, bayt));
+    const id = crypto.randomUUID(), yol = `kasalar/${kasaId}/gayrimenkul/${a.id}/${id}`;
+    await FB.st.uploadBytes(FB.st.ref(FB.storage, yol), ct, {contentType: "application/octet-stream"});
+    a.dosyalar = [...(a.dosyalar||[]), {id, yol, iv: b64(iv), tur, mime, ad: dosya.name.slice(0, 80), t: Date.now()}];
+    render(); await kaydet(); toast(tur==="foto" ? "Fotoğraf eklendi" : "Rapor eklendi");
+  } catch(e){ toast("Yüklenemedi: " + gmHata(e)); }
+}
+async function gmBlob(d){
+  if (!FB?.st) throw new Error("Giriş gerekli");
+  const ct = new Uint8Array(await FB.st.getBytes(FB.st.ref(FB.storage, d.yol)));
+  const pt = await crypto.subtle.decrypt({name:"AES-GCM", iv: unb64(d.iv)}, key, ct);
+  return new Blob([pt], {type: d.mime});
+}
+async function gmUrl(d){
+  if (!gmUrlCache.has(d.id)) gmUrlCache.set(d.id, gmBlob(d).then(b => URL.createObjectURL(b)).catch(e => { gmUrlCache.delete(d.id); throw e; }));
+  return gmUrlCache.get(d.id);
+}
+async function gmFotolariYukle(a){
+  for (const d of (a.dosyalar||[]).filter(x => x.tur==="foto")){
+    const el = document.querySelector(`[data-gmfoto="${CSS.escape(d.id)}"]`); if (!el) continue;
+    try { const url = await gmUrl(d); el.outerHTML = `<img src="${url}" alt="" data-gmfoto="${esc(d.id)}" style="width:100%;height:120px;object-fit:cover;border-radius:10px">`; }
+    catch { el.textContent = "açılamadı"; }
+  }
+}
+async function gmDosyaAc(a, id){
+  const d = (a.dosyalar||[]).find(x => x.id===id); if (!d) return;
+  try { const u = URL.createObjectURL(await gmBlob(d)), x = document.createElement("a"); x.href = u; x.download = d.ad || "belge"; x.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+  catch(e){ toast("Açılamadı: " + gmHata(e)); }
+}
+async function gmDosyaSil(a, id){
+  const d = (a.dosyalar||[]).find(x => x.id===id); if (!d || !confirm("Bu dosya silinsin mi?")) return;
+  try { if (FB?.st) await FB.st.deleteObject(FB.st.ref(FB.storage, d.yol)); }
+  catch(e){ return toast("Silinemedi: " + gmHata(e)); }
+  a.dosyalar = a.dosyalar.filter(x => x.id!==id); gmUrlCache.delete(id); render(); await kaydet(); toast("Dosya silindi");
+}
+async function gmVarligiSil(a){
+  if (!confirm(`${a.ad} silinsin mi? Fotoğraf ve raporları da silinir.`)) return;
+  if (FB?.st) for (const d of (a.dosyalar||[])) { try { await FB.st.deleteObject(FB.st.ref(FB.storage, d.yol)); } catch {} }
+  S.assets = S.assets.filter(x => x.id!==a.id); detayId = null; tab = "varlik"; render(); await kaydet(); toast("Gayrimenkul silindi");
+}
+function gmFormu(a, v){
+  const t = (n, l, ph="") => `<label>${l}</label><input name="${n}" value="${v(n)}" placeholder="${esc(ph)}">`;
+  const nm = (n, l, ph="") => `<label>${l}</label><input name="${n}" inputmode="decimal" value="${v(n)}" placeholder="${esc(ph)}">`;
+  const dt = (n, l) => `<label>${l}</label><input name="${n}" type="date" value="${v(n)}">`;
+  const ta = (n, l, ph="") => `<label>${l}</label><textarea name="${n}" rows="3" placeholder="${esc(ph)}">${v(n)}</textarea>`;
+  return `${t("ad","Gayrimenkul adı","ör. Depolu dükkân")}
+    ${t("il","İl","İstanbul")}${t("ilce","İlçe","Üsküdar")}${t("mahalle","Mahalle / köy","Selman Ağa")}
+    ${t("ada","Ada")}${t("parsel","Parsel")}${t("bb","Bağımsız bölüm no")}${t("blok","Blok")}${t("kat","Kat","ör. Zemin, 1+2")}${t("giris","Giriş")}
+    ${t("nitelik","Nitelik","ör. Lokanta, Otel, Arsa")}${nm("yuzolcum","Yüzölçümü (m²)")}
+    ${t("arsaPay","Arsa payı (pay)")}${t("arsaPayda","Arsa payı (payda)")}
+    ${t("cilt","Cilt no")}${t("sayfa","Sayfa no")}${t("tapuNo","Taşınmaz no")}
+    <h3 style="margin:14px 0 4px;font-size:15px">Sizin hisseniz</h3>
+    ${nm("hPay","Hisse payı (pay)","1")}${nm("hPayda","Hisse paydası (payda)","3")}${nm("hisseSahibi","Hisse sahibi sayısı","5")}
+    ${t("edinmeIslem","Edinme işlemi","ör. Paylaşma (taksim), Satış")}${t("yevmiyeNo","Yevmiye no")}${dt("yevmiyeTarihi","Yevmiye tarihi")}
+    <h3 style="margin:14px 0 4px;font-size:15px">Değer</h3>
+    ${nm("deger","Mülkün tamamının değeri (TL)","boş bırakılabilir")}${dt("degerTarih","Değer tarihi")}
+    <label>Değer kaynağı</label><select name="degerKaynak"><option value="tahmin" ${a.degerKaynak!=="rapor"?"selected":""}>Tahmini (elle)</option><option value="rapor" ${a.degerKaynak==="rapor"?"selected":""}>Değerleme raporu</option></select>
+    <p class="muted" style="font-size:12px;margin:4px 0 0">Girdiğiniz değer mülkün tamamı içindir; sizin payınız hisse oranına göre otomatik hesaplanır.</p>
+    ${ta("serh","Şerh / beyan / irtifak","Her kaydı ayrı satırda yazın")}
+    ${ta("notlar","Notlar","Serbest not")}
+    <p class="muted" style="font-size:12px">Fotoğraf ve değerleme raporu kayıt kaydedildikten sonra detay ekranından eklenir.</p>`;
+}
+async function gmKaydet(o){
+  const t = k => String(o[k] ?? "").trim();
+  const ad = t("ad"), ada = t("ada"), parsel = t("parsel");
+  if (!ad) return toast("Gayrimenkul adını girin (ör. Depolu dükkân)");
+  if (!ada || !parsel) return toast("Ada ve parsel numarasını girin");
+  const hPay = sayi(o.hPay), hPayda = sayi(o.hPayda);
+  if ((hPay!=null || hPayda!=null) && !(hPay>0 && hPayda>=hPay)) return toast("Hisse oranı geçersiz (pay, paydadan büyük olamaz)");
+  const deger = sayi(o.deger);
+  if (deger!=null && deger<0) return toast("Değer negatif olamaz");
+  const eski = S.assets.find(x => x.id===o.id);
+  const alan = {ad, il:t("il"), ilce:t("ilce"), mahalle:t("mahalle"), ada, parsel, bb:t("bb"), blok:t("blok"), kat:t("kat"), giris:t("giris"),
+    nitelik:t("nitelik"), yuzolcum:sayi(o.yuzolcum), arsaPay:t("arsaPay"), arsaPayda:t("arsaPayda"), cilt:t("cilt"), sayfa:t("sayfa"), tapuNo:t("tapuNo"),
+    hPay: hPay ?? 1, hPayda: hPayda ?? 1, hisseSahibi: sayi(o.hisseSahibi), edinmeIslem:t("edinmeIslem"), yevmiyeNo:t("yevmiyeNo"), yevmiyeTarihi: o.yevmiyeTarihi || "",
+    deger, degerTarih: o.degerTarih || "", degerKaynak: o.degerKaynak==="rapor" ? "rapor" : "tahmin", serh: String(o.serh||"").trim(), notlar: String(o.notlar||"").trim(),
+    type:"gayrimenkul", qty:1, konum:"diger"};
+  if (eski) Object.assign(eski, alan);
+  else { alan.id = crypto.randomUUID(); alan.dosyalar = []; S.assets.push(alan); }
+  draft = null; tab = "varlik"; filtre = "gayrimenkul"; render(); window.scrollTo(0,0); await kaydet();
+}
+function gmDetay(a){
+  const payim = degerTL(a), tam = sayi(a.deger), kaynak = a.degerKaynak==="rapor" ? "değerleme raporu" : "tahmini";
+  const ek = (k, h) => h ? `<div class="dt-s"><span class="muted">${k}</span><b>${h}</b></div>` : "";
+  const dosyalar = a.dosyalar||[], fotolar = dosyalar.filter(d => d.tur==="foto"), raporlar = dosyalar.filter(d => d.tur==="rapor");
+  const konumVar = a.konumLat!=null && a.konumLng!=null;
+  setTimeout(() => { gmMiniKur(a); gmFotolariYukle(a); }, 60);
+  return `<div class="row" style="padding:0 0 6px"><button class="iconbtn" data-act="detayGeri" style="margin:0">‹ Geri</button><span class="tag">Gayrimenkul</span></div>
+  <div class="card">
+    <div style="font-size:20px;font-weight:700">${esc(a.ad||"")}</div>
+    <div class="muted">${esc([a.mahalle, a.ilce, a.il].filter(Boolean).join(" / "))}</div>
+    <div class="big" style="margin-top:6px">${payim==null ? "—" : para(payim)}</div>
+    <div class="muted" style="font-size:12px">sizin payınız (${esc(a.hPay)}/${esc(a.hPayda)})${tam!=null ? ` · mülkün tamamı ${para(tam)} (${kaynak}${a.degerTarih ? ", " + gmTarih(a.degerTarih) : ""})` : " · değer girilmemiş"}</div>
+  </div>
+  <div class="card">
+    ${ek("Ada / Parsel", `${esc(a.ada)} / ${esc(a.parsel)}`)}
+    ${ek("Bağımsız bölüm", [a.bb && "No " + a.bb, a.blok && "Blok " + a.blok, a.kat && "Kat " + a.kat, a.giris && "Giriş " + a.giris].filter(Boolean).map(esc).join(" · "))}
+    ${ek("Nitelik", esc(a.nitelik))}
+    ${ek("Yüzölçümü", a.yuzolcum!=null ? fN.format(a.yuzolcum) + " m²" : "")}
+    ${ek("Arsa payı", a.arsaPay && a.arsaPayda ? `${esc(a.arsaPay)}/${esc(a.arsaPayda)}` : "")}
+    ${ek("Tapu", [a.cilt && "Cilt " + a.cilt, a.sayfa && "Sayfa " + a.sayfa, a.tapuNo && "No " + a.tapuNo].filter(Boolean).map(esc).join(" · "))}
+    ${ek("Hisse", `${esc(a.hPay)}/${esc(a.hPayda)}${a.hisseSahibi ? " · " + esc(a.hisseSahibi) + " hisse sahibi" : ""}`)}
+    ${ek("Edinme", [a.edinmeIslem, a.yevmiyeNo && "yevmiye " + a.yevmiyeNo, a.yevmiyeTarihi && gmTarih(a.yevmiyeTarihi)].filter(Boolean).map(esc).join(" · "))}
+  </div>
+  <div class="card"><b>Konum</b>
+    <div id="gmMini" style="height:220px;border-radius:12px;margin:8px 0;overflow:hidden;background:var(--line)"></div>
+    <div class="muted" style="font-size:12px">${konumVar ? "Uydu görünümünde işaretli nokta." : "Henüz konum işaretlenmedi."}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn ghost" data-gm="konum" style="margin:0">📍 ${konumVar ? "Konumu değiştir" : "Konumu işaretle"}</button>
+      ${konumVar ? `<a class="btn ghost" style="margin:0" href="https://www.google.com/maps/dir/?api=1&destination=${a.konumLat},${a.konumLng}" target="_blank" rel="noopener">🧭 Yol tarifi</a>` : ""}
+    </div>
+  </div>
+  ${a.serh ? `<div class="card"><b>Şerh / beyan / irtifak</b><p style="white-space:pre-wrap;margin:6px 0 0">${esc(a.serh)}</p></div>` : ""}
+  ${a.notlar ? `<div class="card"><b>Notlar</b><p style="white-space:pre-wrap;margin:6px 0 0">${esc(a.notlar)}</p></div>` : ""}
+  <div class="card"><div class="row" style="padding:0 0 6px"><b>Fotoğraflar</b><button class="iconbtn" data-gm="dosyaEkle" data-tur="foto" style="margin:0">+ Fotoğraf</button></div>
+    ${fotolar.length ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${fotolar.map(d => `<div style="position:relative"><div data-gmfoto="${esc(d.id)}" style="height:120px;border-radius:10px;background:var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted)">yükleniyor…</div><button class="iconbtn" data-gm="dosyaSil" data-id="${esc(d.id)}" style="position:absolute;top:4px;right:4px;margin:0">✕</button></div>`).join("")}</div>` : `<p class="muted" style="margin:0">Dışarıdan fotoğraf ekleyebilirsiniz.</p>`}
+  </div>
+  <div class="card"><div class="row" style="padding:0 0 6px"><b>Değerleme raporu</b><button class="iconbtn" data-gm="dosyaEkle" data-tur="rapor" style="margin:0">+ Rapor</button></div>
+    ${raporlar.length ? raporlar.map(d => `<div class="row" style="padding:6px 0"><span>${esc(d.ad)}</span><span><button class="iconbtn" data-gm="dosyaAc" data-id="${esc(d.id)}" style="margin:0">Aç</button> <button class="iconbtn" data-gm="dosyaSil" data-id="${esc(d.id)}" style="margin:0">Sil</button></span></div>`).join("") : `<p class="muted" style="margin:0">PDF veya görsel olarak rapor ekleyebilirsiniz (en fazla 15 MB).</p>`}
+  </div>
+  <button class="btn ghost" data-edit="${esc(a.id)}">Düzenle</button>
+  <button class="btn danger" data-gm="sil">Sil</button>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-gm]"); if (!b) return; e.stopPropagation(); e.preventDefault();
+  const k = b.dataset.gm, a = S?.assets.find(x => x.id===detayId);
+  if (k==="kapat"){ document.getElementById("gmPencere")?.remove(); return; }
+  if (k==="konum" && a) return gmKonumPencere(a);
+  if (k==="konumKaydet"){
+    const h = S.assets.find(x => x.id===b.dataset.id);
+    if (!h || !gmGecici) return toast("Önce haritada bir nokta seçin");
+    h.konumLat = +gmGecici.lat.toFixed(6); h.konumLng = +gmGecici.lng.toFixed(6);
+    document.getElementById("gmPencere")?.remove(); render(); await kaydet(); toast("Konum kaydedildi"); return;
+  }
+  if (k==="dosyaEkle" && a){
+    const tur = b.dataset.tur, i = document.createElement("input");
+    i.type = "file"; i.accept = tur==="foto" ? "image/*" : "application/pdf,image/*"; i.style.display = "none";
+    document.body.appendChild(i);
+    i.addEventListener("change", () => { const f = i.files[0]; i.remove(); if (f) gmDosyaEkle(a, f, tur); });
+    i.click(); return;
+  }
+  if (k==="dosyaAc" && a) return gmDosyaAc(a, b.dataset.id);
+  if (k==="dosyaSil" && a) return gmDosyaSil(a, b.dataset.id);
+  if (k==="sil" && a) return gmVarligiSil(a);
+}, true);
+
 function kivilcim(seri, yon){
   if (!seri || seri.length < 3) return "";
   const mn = Math.min(...seri), mx = Math.max(...seri), rg = (mx-mn) || 1, W=160, H=48;
@@ -2521,6 +2751,7 @@ function yenilikleriGoster(){
 }
 
 function etiket(a){
+  if (a.type==="gayrimenkul") return a.ad || "Gayrimenkul";
   if (a.type==="altin") return "Altın · "+(ALTIN[a.unit]||"");
   if (a.type==="gumus") return "Gümüş";
   if (a.type==="nakit") return "Nakit · "+a.cur;
@@ -2533,6 +2764,7 @@ function etiket(a){
 }
 function miktar(a){
   if (gizli) return "••••";
+  if (a.type==="gayrimenkul") return `Ada ${esc(a.ada||"—")} / ${esc(a.parsel||"—")} · ${esc(a.hPay)}/${esc(a.hPayda)}`;
   const q = fN.format(+a.qty||0);
   if (a.type==="altin") return q+" adet/gr";
   if (a.type==="gumus") return q+" gr";
@@ -2630,6 +2862,7 @@ function detayGrafikAnahtar(a){
 function detay(){
   const a = S.assets.find(x=>x.id===detayId); if (!a) { tab="varlik"; return varliklar(); }
   if (a.hesap) return besDetay(a);
+  if (a.type==="gayrimenkul") return gmDetay(a);
   const d = degerTL(a), kh = kzHesap(a), q = +a.qty||0, mt = maliyetTL(a), cf = canliFiyat(a), u = usdDeger(a), kU = prices.fx.USD;
   const birimFiyat = birimTL(a), birim = a.type==="fon"||a.type==="bes" ? "pay" : a.type==="altin" ? "adet/gr" : a.type==="mevduat" ? "" : "adet";
   const satirlar = [];
@@ -2957,6 +3190,7 @@ function form(){
     case "bist": ozel = hisseAramaHTML(a) + `<label>Hisse kodu (ör. THYAO)</label><input name="symbol" autocapitalize="characters" value="${v("symbol")}"><label>Adet</label><input name="qty" inputmode="decimal" value="${v("qty")}"><label>Güncel fiyat (TL) — canlı fiyat bulunursa otomatik kullanılır, bulunmazsa bu</label><input name="manualPrice" inputmode="decimal" value="${v("manualPrice")}">`; break;
     case "abd": ozel = hisseAramaHTML(a) + `<label>Hisse kodu (ör. AAPL, GOOGL)</label><input name="symbol" autocapitalize="characters" value="${v("symbol")}"><label>Adet</label><input name="qty" inputmode="decimal" value="${v("qty")}"><label>Güncel fiyat (USD) — canlı fiyat bulunursa otomatik kullanılır, bulunmazsa bu</label><input name="manualPrice" inputmode="decimal" value="${v("manualPrice")}">`; break;
     case "fon": ozel = fonFormu(a, v); break;
+    case "gayrimenkul": ozel = gmFormu(a, v); break;
     case "bes": ozel = `<div class="seg" style="display:flex;margin:10px 0 2px">${[["","Fon + pay adedi"],["hesap","Hesap toplamı (ekrandan)"]].map(([k,l])=>`<label style="flex:1;margin:0;text-align:center;padding:7px 4px;font-size:12px;cursor:pointer" class="${(a.hesap?"hesap":"")===k?"segon":""}"><input type="radio" name="besMod" value="${k}" ${(a.hesap?"hesap":"")===k?"checked":""} style="display:none">${l}</label>`).join("")}</div>`
       + (a.hesap ? besHesapFormu(a, v) : fonFormu(a, v)); break;
     case "mevduat": { const m = mevduatHesap(a), MPk = kurTL(a.cur||"TRY"), MP = x => MPk ? para(x*MPk) : fN.format(Math.round(x)); ozel = `<label>Banka</label><input name="banka" value="${v("banka")}" placeholder="ör. Garanti BBVA">
@@ -2973,7 +3207,7 @@ function form(){
       <label>Vade tarihi (isteğe bağlı)</label><input name="vade" type="date" value="${v("vade")}">
       <label>Not (ör. "kredi kartı", "elden verildi")</label><input name="not" value="${v("not")}">`; break;
   }
-  const ba = isBA(a) || a.type==="mevduat" || (a.type==="bes" && a.hesap);
+  const ba = isBA(a) || a.type==="mevduat" || (a.type==="bes" && a.hesap) || a.type==="gayrimenkul";
   const yapistir = a.id ? "" : `<div class="card"><b>🔗 Claude'un gönderdiği bağlantı</b>
     <p class="muted" style="margin:4px 0 8px;font-size:13px">Ana ekrandaki uygulamada bağlantılar Safari'de açılır. Bağlantıyı sohbetten kopyalayıp burada yapıştırın.</p>
     <button class="btn ghost" data-act="iceYapistir" style="margin:0">Panodan yapıştır ve ekle</button>
@@ -3127,6 +3361,7 @@ document.addEventListener("submit", async e => {
     if (eskiH) Object.assign(eskiH, o); else { o.id = crypto.randomUUID(); S.assets.push(o); }
     draft=null; tab="varlik"; filtre="bes"; render(); window.scrollTo(0,0); await kaydet(); return;
   }
+  if (o.type==="gayrimenkul") return gmKaydet(o);
   o.qty = sayi(o.qty); o.cost = sayi(o.cost); if ("manualPrice" in o) o.manualPrice = sayi(o.manualPrice);
   if (o.type==="fon" || o.type==="bes") {
     o.symbol = String(o.symbol||"").trim().toUpperCase();
