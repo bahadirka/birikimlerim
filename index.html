@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 84; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 85; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:85, t:"2026-12-07", n:["BES ekran görüntüsü: yalnızca bir sekme (ör. Kendim) yüklendiğinde artık \"eksik\" uyarısı yerine açıklama çıkar; okunan sözleşmeler güncellenir, diğerleri olduğu gibi kalır"]},
   {s:84, t:"2026-12-02", n:["Gayrimenkul sekmesi: tapu bilgileri (ada, parsel, cilt, sayfa), hisse oranı, değer (elle ya da değerleme raporuyla), şerh ve notlar","Gayrimenkul konumu uydu görünümünde iğneyle işaretlenir; yol tarifi Google Maps'te açılır","Her taşınmaza en fazla 3 fotoğraf eklenebilir (uygulama verisi içinde şifreli saklanır); değerleme raporu Google Drive bağlantısı olarak eklenir"]},
   {s:83, t:"2026-12-02", n:["Dekontan ekle: TEB fon alım/satım dekontunun ekran görüntüsünü seçin; fon kodu, pay adedi, birim fiyat, tutar, valör ve işlem no okunur, kaydetmeden önce kontrol edilir","Alışta TEB'e yeni lot eklenir; satışta TEB paylarından düşülür. Aynı işlem no ve valör ikinci kez eklenmez","↩ Son dekont eklemesini geri al (14 gün); isteğe bağlı olarak TL nakit bakiyesinden düşme/ekleme"]},
   {s:82, t:"2026-11-30", n:["BES ekran okuma düzeltmesi: üstteki \"Toplam Birikim\" artık hiçbir sözleşmeye yazılmaz; tutarı okunamayan sözleşme güncellenmez ve uyarı verilir","BES: ekran görüntüsüyle yapılan son güncelleme \"↩ Son BES güncellemesini geri al\" ile geri alınabilir (14 gün)"]},
@@ -2057,10 +2058,13 @@ function besOcrCiz(){
   if (!w){ w = document.createElement("div"); w.id = "besOcrPencere"; w.className = "gp"; document.body.appendChild(w); }
   const O = besOcr, eslesen = O.sonuc.filter(x=>x.a), yeni = O.sonuc.filter(x=>!x.a);
   const top = O.sonuc.reduce((x,y)=>x+y.tutar,0), tutuyor = O.toplam!=null && Math.abs(O.toplam - top) < 0.05;
+  const tumKayit = S.assets.filter(a=>a.type==="bes" && a.hesap), okunanNo = new Set(O.sonuc.map(x=>x.no)), eksikK = tumKayit.filter(a=>!okunanNo.has(String(a.sozNo||"").toUpperCase()));
+  const kismi = !tutuyor && O.toplam!=null && eksikK.length > 0 && O.toplam > top;   // AgeSA üstteki toplam TÜM sözleşmelerin toplamı; görüntüde yalnızca bir sekme varsa normal
   const govde = O.durum==="okunuyor" ? `<p class="muted" style="margin:16px 0">⏳ ${esc(O.ilerleme)}</p><p class="muted" style="font-size:12px">Yazı tanıma telefonunuzda çalışır; görüntüler hiçbir yere gönderilmez. İlk seferde ~10 MB indirilir.</p>`
     : O.durum==="hata" ? `<p class="neg">${esc(O.hata)}</p>`
     : O.durum==="bos" ? `<p class="muted">Görüntülerde sözleşme numarası ve tutar bulunamadı. AgeSA'da <b>Birikimlerim → Sevdiklerim / Kendim</b> listesinin görüntüsünü seçin.</p>`
-    : `${O.toplam!=null ? `<div class="${tutuyor?"pos":"neg"}" style="margin:4px 0 8px;font-weight:600">${tutuyor ? "✓ Toplam AgeSA ile tutuyor" : "⚠ Toplam tutmuyor — eksik görüntü olabilir"} · ${fTL2n.format(top)}${tutuyor?"":" / "+fTL2n.format(O.toplam)}</div>` : ""}
+    : `${O.toplam==null ? "" : kismi ? `<div class="muted" style="margin:4px 0 8px;font-size:13px">ℹ️ Görüntülerde ${O.sonuc.length}/${O.sonuc.length+eksikK.length} sözleşme var. AgeSA'nın üstteki ${fTL2n.format(O.toplam)} toplamı tüm sözleşmeleri kapsar; bu yüzden tutmaması normal. Okunan ${O.sonuc.length} sözleşme güncellenir; diğerleri (${[...new Set(eksikK.map(a=>(a.kisi||"").split(" ")[0]))].map(esc).join(", ")}) olduğu gibi kalır. Hepsini birlikte güncellemek için “Sevdiklerim” ve “Kendim” sekmelerinin görüntülerini birlikte seçin.</div>`
+        : `<div class="${tutuyor?"pos":"neg"}" style="margin:4px 0 8px;font-weight:600">${tutuyor ? "✓ Toplam AgeSA ile tutuyor" : "⚠ Toplam tutmuyor — bir tutar yanlış okunmuş olabilir, kontrol edin"} · ${fTL2n.format(top)}${tutuyor?"":" / "+fTL2n.format(O.toplam)}</div>`}
       ${eslesen.map(x => { const e = sayi(x.a.toplam) || 0, f = x.tutar - e; return `<div class="row" style="padding:8px 0"><div><b>${esc(x.a.kisi||"")}</b><div class="muted" style="font-size:12px">${esc(x.no)} · eski ${fTL2n.format(e)}</div></div>
         <div class="r"><b>${fTL2n.format(x.tutar)}</b><div class="${f>=0?"pos":"neg"}" style="font-size:12px">${f>=0?"+":"−"}${fTL2n.format(Math.abs(f))}</div></div></div>`; }).join("")}
       ${(O.okunamayan||[]).length ? `<p class="neg" style="font-size:12px;margin:8px 0 0">⚠ Tutarı okunamadı, güncellenmeyecek: ${O.okunamayan.map(esc).join(", ")} — daha net bir görüntüyle tekrar deneyin.</p>` : ""}
