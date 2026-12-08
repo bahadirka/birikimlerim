@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 85; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 86; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:86, t:"2026-12-08", n:["Vadeli mevduat: vade sonu tutarı anaparadan küçük girildiyse uyarı çıkar; eksi değerler \"+-\" yerine doğru işaretle gösterilir"]},
   {s:85, t:"2026-12-07", n:["BES ekran görüntüsü: yalnızca bir sekme (ör. Kendim) yüklendiğinde artık \"eksik\" uyarısı yerine açıklama çıkar; okunan sözleşmeler güncellenir, diğerleri olduğu gibi kalır"]},
   {s:84, t:"2026-12-02", n:["Gayrimenkul sekmesi: tapu bilgileri (ada, parsel, cilt, sayfa), hisse oranı, değer (elle ya da değerleme raporuyla), şerh ve notlar","Gayrimenkul konumu uydu görünümünde iğneyle işaretlenir; yol tarifi Google Maps'te açılır","Her taşınmaza en fazla 3 fotoğraf eklenebilir (uygulama verisi içinde şifreli saklanır); değerleme raporu Google Drive bağlantısı olarak eklenir"]},
   {s:83, t:"2026-12-02", n:["Dekontan ekle: TEB fon alım/satım dekontunun ekran görüntüsünü seçin; fon kodu, pay adedi, birim fiyat, tutar, valör ve işlem no okunur, kaydetmeden önce kontrol edilir","Alışta TEB'e yeni lot eklenir; satışta TEB paylarından düşülür. Aynı işlem no ve valör ikinci kez eklenmez","↩ Son dekont eklemesini geri al (14 gün); isteğe bağlı olarak TL nakit bakiyesinden düşme/ekleme"]},
@@ -2735,7 +2736,7 @@ function miktar(a){
   if (a.type==="mevduat"){
     const m = mevduatHesap(a), kk = kurTL(a.cur||"TRY"), P = x => kk ? para(x*kk) : fN.format(Math.round(x));
     const v = m.kalan==null ? "" : m.kalan<0 ? ` · <span class="neg">vade ${-m.kalan} gün önce doldu</span>` : m.kalan===0 ? ` · <span class="neg">vade bugün</span>` : m.kalan<=7 ? ` · <span class="neg">vadeye ${m.kalan} gün</span>` : ` · vadeye ${m.kalan} gün`;
-    return `%${fN.format(m.oran)} · ${P(m.ana)}${v}<br>vade sonu <b>${P(m.vadeSonu)}</b> · net kâr <span class="pos">+${P(m.netFaiz)} (${yuzde(m.netFaiz/m.ana*100)})</span>${m.gecen>0&&m.kalan>0?`<br>bugüne kadar işleyen: +${P(m.simdi-m.ana)}`:""}`;
+    return `%${fN.format(m.oran)} · ${P(m.ana)}${v}<br>vade sonu <b>${P(m.vadeSonu)}</b> · net kâr <span class="${m.netFaiz>=0?"pos":"neg"}">${m.netFaiz>=0?"+":"−"}${P(Math.abs(m.netFaiz))} (${yuzde(m.netFaiz/m.ana*100)})</span>${m.gecen>0&&m.kalan>0?`<br>bugüne kadar işleyen: ${m.simdi>=m.ana?"+":"−"}${P(Math.abs(m.simdi-m.ana))}`:""}${m.elle && m.vadeSonu < m.ana ? `<br><span class="neg">⚠ Vade sonu tutarı anaparadan küçük girilmiş — Düzenle'den kontrol edin</span>` : ""}`;
   }
   return q+" adet";
 }
