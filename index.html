@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 86; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 87; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:87, t:"2026-12-14", n:["BES ekran okuma: 1.000 TL altındaki tutarlar, \"TL/₺\" işareti okunamayan tutarlar ve uzun kartlar artık okunur (E955416 gibi sözleşmeler)","BES: yazı tanıma sözleşme numarasındaki rakamları harf okuduysa (5→S, 1→l…) düzeltilir; kayıtlı sözleşmeyle eşleşir","BES: yine de tutarı okunamayan sözleşmenin tutarı aynı pencerede elle yazılıp güncellenebilir"]},
   {s:86, t:"2026-12-08", n:["Vadeli mevduat: vade sonu tutarı anaparadan küçük girildiyse uyarı çıkar; eksi değerler \"+-\" yerine doğru işaretle gösterilir"]},
   {s:85, t:"2026-12-07", n:["BES ekran görüntüsü: yalnızca bir sekme (ör. Kendim) yüklendiğinde artık \"eksik\" uyarısı yerine açıklama çıkar; okunan sözleşmeler güncellenir, diğerleri olduğu gibi kalır"]},
   {s:84, t:"2026-12-02", n:["Gayrimenkul sekmesi: tapu bilgileri (ada, parsel, cilt, sayfa), hisse oranı, değer (elle ya da değerleme raporuyla), şerh ve notlar","Gayrimenkul konumu uydu görünümünde iğneyle işaretlenir; yol tarifi Google Maps'te açılır","Her taşınmaza en fazla 3 fotoğraf eklenebilir (uygulama verisi içinde şifreli saklanır); değerleme raporu Google Drive bağlantısı olarak eklenir"]},
@@ -2012,19 +2013,33 @@ document.addEventListener("change", async e => {
 });
 /* ============ BES ekran görüntüsünden güncelleme (yazı tanıma telefonda; görüntü hiçbir yere gönderilmez) ============ */
 let besOcr = null;   // {durum, ilerleme, sonuc:[{no, tutar, a}], tanimsiz:[], toplam, hata}
-function besTutar(x){ const m = String(x).match(/(\d{1,3}(?:[.,]\d{3})+)[.,](\d{2})/); return m ? +(m[1].replace(/[.,]/g,"") + "." + m[2]) : null; }
+function besTutar(x){ const m = String(x).replace(/([.,])\s+/g,"$1").match(/(\d{1,3}(?:[.,]\d{3})*)[.,](\d{2})(?!\d)/); return m ? +(m[1].replace(/[.,]/g,"") + "." + m[2]) : null; }
+/* Sözleşme no: 1 harf + 6 rakam. Yazı tanıma bazen rakamları harf okur (5→S, 1→l/I, 0→O, 8→B, 6→G) ya da harften sonra boşluk koyar; düzeltilir. */
+function besNoBul(s){
+  const m = String(s).match(/(?:^|[^A-Za-z0-9])([A-Z])\s?([0-9OoIl|SBG]{6})(?![0-9A-Za-z])/); if (!m) return null;
+  if ((m[2].match(/\d/g)||[]).length < 4) return null;   // "BOSSOSS" gibi kelimeleri alma
+  return m[1] + m[2].replace(/[Oo]/g,"0").replace(/[Il|]/g,"1").replace(/S/g,"5").replace(/B/g,"8").replace(/G/g,"6");
+}
 function besMetinCoz(metin){   // her sözleşme no'su, kendinden önceki en yakın tutarla eşleşir (kartta tutar üstte, no altta)
   const satirlar = String(metin).split(/\n+/).map(s=>s.trim()).filter(Boolean), tutarlar = [], nolar = [];
-  const tRe = /(\d{1,3}(?:[.,]\d{3})+[.,]\d{2})\s*T/i, nRe = /\b([A-Z][0-9]{6})\b/;
-  satirlar.forEach((s, i) => { const t = s.match(tRe); if (t) tutarlar.push({i, v: besTutar(t[1])}); const n = s.match(nRe); if (n) nolar.push({i, no: n[1]}); });
+  const sayiRe = "(\\d{1,3}(?:[.,]\\s?\\d{3})*[.,]\\s?\\d{2})";   // 1.000 TL altı tutarlar da (ör. 845,20 TL) okunur
+  const tRe = new RegExp(sayiRe + "\\s*(?:T|₺|7L|IL|\\$)", "i"), tRe2 = new RegExp("[₺£]\\s*" + sayiRe);   // "TL" / "₺" tutarın sonunda ya da başında
+  const gevsekRe = new RegExp("(?<![\\d.,%])" + sayiRe + "(?![\\d%]|[.,]\\d)");   // para birimi okunamadıysa: tarih ve yüzde olmayan çıplak tutar
+  satirlar.forEach((s, i) => {
+    const t = s.match(tRe) || s.match(tRe2), g = !t && !/%|tarih|getiri|oran/i.test(s) && s.match(gevsekRe);
+    if (t || g) tutarlar.push({i, v: besTutar((t||g)[1]), kesin: !!t});
+    const no = besNoBul(s); if (no) nolar.push({i, no});
+  });
   // üstteki "Toplam Birikim": sekmelerden (Sevdiklerim/Kendim/İşveren) önceki tutar; sözleşmeye asla eşlenmez
   const sekme = satirlar.findIndex(s => /sevdiklerim|kendim|i[sş]veren|s[oö]zle[sş]melerimi/i.test(s));
   const ilkNo = nolar.length ? nolar[0].i : Infinity, sinir = sekme >= 0 ? Math.min(sekme, ilkNo) : -1;
-  const bas = tutarlar.filter(t => t.i < sinir || /toplam|aktif/i.test(satirlar[t.i]));
+  const bas = tutarlar.filter(t => t.kesin && (t.i < sinir || /toplam|aktif/i.test(satirlar[t.i])));
   const toplam = bas.length ? bas[0].v : null, basI = new Set(bas.map(t=>t.i));
-  const sonuc = nolar.map((n, j) => { const once = j ? nolar[j-1].i : -1;   // yalnızca aynı karttaki (önceki sözleşmeden sonra, en fazla 4 satır yukarıdaki) tutar
-    const ust = tutarlar.filter(t => t.i < n.i && t.i > once && n.i - t.i <= 4 && !basI.has(t.i) && t.v !== toplam);
-    return {no: n.no, tutar: ust.length ? ust[ust.length-1].v : null}; });
+  const sonuc = nolar.map((n, j) => { const once = j ? nolar[j-1].i : -1;   // yalnızca aynı karttaki (önceki sözleşmeden sonra, en fazla 8 satır yukarıdaki ya da aynı satırdaki) tutar
+    const aday = tutarlar.filter(t => t.i <= n.i && t.i > once && n.i - t.i <= 8 && !basI.has(t.i) && t.v != null && (t.v !== toplam || !t.kesin));
+    const sec = aday.filter(t=>t.kesin).length ? aday.filter(t=>t.kesin) : aday;   // önce "TL"li tutar, yoksa çıplak tutar
+    const ust = sec.filter(t=>t.i < n.i).length ? sec.filter(t=>t.i < n.i) : sec;
+    return {no: n.no, tutar: ust.length ? ust[ust.length-1].v : null, satir: satirlar.slice(Math.max(once+1, n.i-6), n.i+2).join(" · ")}; });
   return {sonuc, toplam};
 }
 function tesseractYukle(){
@@ -2037,19 +2052,22 @@ async function besOcrBasla(dosyalar){
   try {
     await tesseractYukle();
     const w = await Tesseract.createWorker("eng");
-    const bulunan = new Map(), okunamayan = new Set(); let toplam = null;
+    const bulunan = new Map(), okunamayan = new Map(); let toplam = null;
+    const kayit = S.assets.filter(a=>a.type==="bes" && a.hesap), kNo = a => String(a.sozNo||"").toUpperCase().replace(/\s/g,"");
+    const noEsle = no => { if (kayit.some(a=>kNo(a)===no)) return no;   // baş harf yanlış okunduysa (E→F, £…) rakamları tutan tek kayıt
+      const r = kayit.filter(a=>kNo(a).slice(1)===no.slice(1)); return r.length===1 ? kNo(r[0]) : no; };
     for (let i = 0; i < dosyalar.length; i++){
       besOcr.ilerleme = `Görüntü okunuyor ${i+1}/${dosyalar.length}…`; besOcrCiz();
       const { data } = await w.recognize(dosyalar[i]);
       const r = besMetinCoz(data.text);
-      for (const x of r.sonuc) if (x.tutar!=null && !bulunan.has(x.no)) bulunan.set(x.no, x.tutar); else if (x.tutar==null) okunamayan.add(x.no);
+      for (const x of r.sonuc){ const no = noEsle(x.no);
+        if (x.tutar!=null && !bulunan.has(no)) bulunan.set(no, x.tutar); else if (x.tutar==null && !okunamayan.has(no)) okunamayan.set(no, x.satir); }
       if (r.toplam!=null) toplam = r.toplam;
     }
     await w.terminate();
-    const kayit = S.assets.filter(a=>a.type==="bes" && a.hesap);
-    besOcr.sonuc = [...bulunan].map(([no, tutar]) => ({no, tutar, a: kayit.find(a=>String(a.sozNo||"").toUpperCase()===no)}));
-    besOcr.okunamayan = [...okunamayan].filter(no=>!bulunan.has(no));
-    besOcr.toplam = toplam; besOcr.durum = besOcr.sonuc.length ? "hazir" : "bos";
+    besOcr.sonuc = [...bulunan].map(([no, tutar]) => ({no, tutar, a: kayit.find(a=>kNo(a)===no)}));
+    besOcr.okunamayan = [...okunamayan.keys()].filter(no=>!bulunan.has(no)).map(no => ({no, satir: okunamayan.get(no), a: kayit.find(a=>kNo(a)===no)}));
+    besOcr.toplam = toplam; besOcr.durum = besOcr.sonuc.length || besOcr.okunamayan.some(x=>x.a) ? "hazir" : "bos";
   } catch(e){ besOcr.durum = "hata"; besOcr.hata = e?.message || String(e); }
   besOcrCiz();
 }
@@ -2068,9 +2086,12 @@ function besOcrCiz(){
         : `<div class="${tutuyor?"pos":"neg"}" style="margin:4px 0 8px;font-weight:600">${tutuyor ? "✓ Toplam AgeSA ile tutuyor" : "⚠ Toplam tutmuyor — bir tutar yanlış okunmuş olabilir, kontrol edin"} · ${fTL2n.format(top)}${tutuyor?"":" / "+fTL2n.format(O.toplam)}</div>`}
       ${eslesen.map(x => { const e = sayi(x.a.toplam) || 0, f = x.tutar - e; return `<div class="row" style="padding:8px 0"><div><b>${esc(x.a.kisi||"")}</b><div class="muted" style="font-size:12px">${esc(x.no)} · eski ${fTL2n.format(e)}</div></div>
         <div class="r"><b>${fTL2n.format(x.tutar)}</b><div class="${f>=0?"pos":"neg"}" style="font-size:12px">${f>=0?"+":"−"}${fTL2n.format(Math.abs(f))}</div></div></div>`; }).join("")}
-      ${(O.okunamayan||[]).length ? `<p class="neg" style="font-size:12px;margin:8px 0 0">⚠ Tutarı okunamadı, güncellenmeyecek: ${O.okunamayan.map(esc).join(", ")} — daha net bir görüntüyle tekrar deneyin.</p>` : ""}
+      ${(O.okunamayan||[]).filter(x=>x.a).map(x => `<div style="padding:8px 0;border-top:1px dashed var(--line,#8884)"><div class="row" style="gap:8px"><div style="flex:1;min-width:0"><b>${esc(x.a.kisi||"")}</b><div class="neg" style="font-size:12px">${esc(x.no)} · tutar okunamadı · eski ${fTL2n.format(sayi(x.a.toplam)||0)}</div></div>
+          <input data-bocrel="${esc(x.no)}" inputmode="decimal" placeholder="Tutarı yazın" style="width:42%" aria-label="${esc(x.no)} güncel tutar"></div>
+          <details style="font-size:11px;margin-top:4px" class="muted"><summary>Görüntüden okunan yazı</summary>${esc(x.satir||"")}</details></div>`).join("")}
+      ${(O.okunamayan||[]).filter(x=>!x.a).length ? `<p class="neg" style="font-size:12px;margin:8px 0 0">⚠ Tutarı okunamadı: ${O.okunamayan.filter(x=>!x.a).map(x=>esc(x.no)).join(", ")}</p>` : ""}
       ${yeni.length ? `<p class="muted" style="font-size:12px;margin:8px 0 0">Uygulamada kaydı olmayan sözleşme: ${yeni.map(x=>`${esc(x.no)} (${fTL2n.format(x.tutar)})`).join(", ")} — eklemek için Claude'a yazın.</p>` : ""}
-      ${eslesen.length ? `<button class="btn" data-bocr="kaydet">${eslesen.length} sözleşmeyi güncelle</button>` : ""}`;
+      ${eslesen.length || (O.okunamayan||[]).some(x=>x.a) ? `<button class="btn" data-bocr="kaydet" style="margin-top:8px">Sözleşmeleri güncelle</button>` : ""}`;
   w.innerHTML = `<div class="gp-kart" role="dialog" aria-label="BES güncelle"><div class="gp-ust"><b style="flex:1">📸 BES ekran görüntüsünden güncelle</b><button class="iconbtn" data-bocr="kapat" aria-label="Kapat">✕</button></div>${govde}</div>`;
 }
 document.addEventListener("click", async e => {
@@ -2083,6 +2104,10 @@ document.addEventListener("click", async e => {
   if (b.dataset.bocr==="kapat"){ besOcr = null; besOcrCiz(); return; }
   if (b.dataset.bocr==="kaydet"){
     let n = 0;
+    for (const x of (besOcr.okunamayan||[]).filter(x=>x.a)){   // elle yazılan tutarlar
+      const el = document.querySelector(`[data-bocrel="${CSS.escape(x.no)}"]`), v = sayi(el?.value);
+      if (v!=null && v > 0 && !besOcr.sonuc.some(y=>y.no===x.no)) besOcr.sonuc.push({no:x.no, tutar:v, a:x.a}); }
+    if (!besOcr.sonuc.some(x=>x.a)){ toast("Güncellenecek tutar yok"); return; }
     S.besGeriAl = {t: Date.now(), k: besOcr.sonuc.filter(x=>x.a).map(x=>({id:x.a.id, toplam:x.a.toplam, tarih:x.a.tarih, fonlar: x.a.fonlar ? JSON.parse(JSON.stringify(x.a.fonlar)) : x.a.fonlar}))};   // geri alma için önceki hali
     for (const x of besOcr.sonuc.filter(x=>x.a)){ const a = x.a, eski = sayi(a.toplam);
       if (a.fonlar?.length && eski) a.fonlar = a.fonlar.map(f=>({...f, tutar:(sayi(f.tutar)||0)*x.tutar/eski, p0:null, p0t:null}));   // dağılım oranı korunur
