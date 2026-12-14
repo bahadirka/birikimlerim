@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 87; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 88; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:88, t:"2026-12-14", n:["BES ekran okuma: AgeSA kartlarındaki yeşil \"Katılımcı\" etiketi tutarın rakamlarını bozuyordu (E955416 3.634.547,67 yerine 2.624.547,67 okunuyordu). Görüntü artık siyah-beyaza çevrilip okunuyor; toplam orijinal görüntüden alınıyor","İki okuma farklı tutar verirse sözleşmenin yanında \"kontrol edin\" uyarısı çıkar"]},
   {s:87, t:"2026-12-14", n:["BES ekran okuma: 1.000 TL altındaki tutarlar, \"TL/₺\" işareti okunamayan tutarlar ve uzun kartlar artık okunur (E955416 gibi sözleşmeler)","BES: yazı tanıma sözleşme numarasındaki rakamları harf okuduysa (5→S, 1→l…) düzeltilir; kayıtlı sözleşmeyle eşleşir","BES: yine de tutarı okunamayan sözleşmenin tutarı aynı pencerede elle yazılıp güncellenebilir"]},
   {s:86, t:"2026-12-08", n:["Vadeli mevduat: vade sonu tutarı anaparadan küçük girildiyse uyarı çıkar; eksi değerler \"+-\" yerine doğru işaretle gösterilir"]},
   {s:85, t:"2026-12-07", n:["BES ekran görüntüsü: yalnızca bir sekme (ör. Kendim) yüklendiğinde artık \"eksik\" uyarısı yerine açıklama çıkar; okunan sözleşmeler güncellenir, diğerleri olduğu gibi kalır"]},
@@ -2046,26 +2047,40 @@ function tesseractYukle(){
   if (window.Tesseract) return Promise.resolve();
   return new Promise((ok, hata) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"; s.onload = ok; s.onerror = () => hata(new Error("Yazı tanıma yüklenemedi (internet bağlantısını kontrol edin)")); document.head.appendChild(s); });
 }
+function besSiyahBeyaz(dosya){   // açık renkler beyaz, koyu yazı siyah; renkli zeminler (etiket, başlık) beyaza döner
+  return new Promise((ok, hata) => { const img = new Image(), u = URL.createObjectURL(dosya);
+    img.onload = () => { URL.revokeObjectURL(u); const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const x = c.getContext("2d", {willReadFrequently:true}); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+      for (let i = 0; i < p.length; i += 4){ const v = (0.299*p[i] + 0.587*p[i+1] + 0.114*p[i+2]) > 150 ? 255 : 0; p[i] = p[i+1] = p[i+2] = v; p[i+3] = 255; }
+      x.putImageData(d, 0, 0); ok(c); };
+    img.onerror = () => { URL.revokeObjectURL(u); hata(new Error("görüntü açılamadı")); }; img.src = u; });
+}
 async function besOcrBasla(dosyalar){
   if (!dosyalar?.length) return;
   besOcr = {durum:"okunuyor", ilerleme:`Yazı tanıma hazırlanıyor…`, sonuc:[], tanimsiz:[], toplam:null}; besOcrCiz();
   try {
     await tesseractYukle();
     const w = await Tesseract.createWorker("eng");
-    const bulunan = new Map(), okunamayan = new Map(); let toplam = null;
+    await w.setParameters({tessedit_pageseg_mode: "11"});   // dağınık metin: kartta solda no, sağda tutar olan düzeni satır satır doğru ayırır (tek blok modu E955416 tutarını 2.624.547 okuyordu)
+    const bulunan = new Map(), okunamayan = new Map(), supheli = new Set(); let toplam = null;
     const kayit = S.assets.filter(a=>a.type==="bes" && a.hesap), kNo = a => String(a.sozNo||"").toUpperCase().replace(/\s/g,"");
     const noEsle = no => { if (kayit.some(a=>kNo(a)===no)) return no;   // baş harf yanlış okunduysa (E→F, £…) rakamları tutan tek kayıt
       const r = kayit.filter(a=>kNo(a).slice(1)===no.slice(1)); return r.length===1 ? kNo(r[0]) : no; };
     for (let i = 0; i < dosyalar.length; i++){
       besOcr.ilerleme = `Görüntü okunuyor ${i+1}/${dosyalar.length}…`; besOcrCiz();
-      const { data } = await w.recognize(dosyalar[i]);
-      const r = besMetinCoz(data.text);
-      for (const x of r.sonuc){ const no = noEsle(x.no);
-        if (x.tutar!=null && !bulunan.has(no)) bulunan.set(no, x.tutar); else if (x.tutar==null && !okunamayan.has(no)) okunamayan.set(no, x.satir); }
-      if (r.toplam!=null) toplam = r.toplam;
+      // 1. geçiş siyah-beyaz görüntü: renkli "Katılımcı" etiketi ve yeşil zemin silinir, kart tutarları temiz okunur
+      // 2. geçiş orijinal görüntü: yeşil başlıktaki "Toplam Birikim" buradan; kartta 1. geçişte okunamayan tutar için yedek
+      let rB = {sonuc:[]}; try { rB = besMetinCoz((await w.recognize(await besSiyahBeyaz(dosyalar[i]))).data.text); } catch(e){}
+      const rO = besMetinCoz((await w.recognize(dosyalar[i])).data.text), tO = new Map(rO.sonuc.filter(x=>x.tutar!=null).map(x=>[noEsle(x.no), x.tutar]));
+      const tumNo = new Map(); for (const x of [...rB.sonuc, ...rO.sonuc]){ const no = noEsle(x.no); if (!tumNo.has(no) || tumNo.get(no).tutar==null) tumNo.set(no, x); }
+      for (const [no, x] of tumNo){
+        const b = rB.sonuc.find(y=>noEsle(y.no)===no && y.tutar!=null)?.tutar, o = tO.get(no), t = b ?? o;
+        if (t!=null && !bulunan.has(no)){ bulunan.set(no, t); if (b!=null && o!=null && Math.abs(b-o) > 0.005) supheli.add(no); }
+        else if (t==null && !okunamayan.has(no)) okunamayan.set(no, x.satir); }
+      if (rO.toplam!=null) toplam = rO.toplam;
     }
     await w.terminate();
-    besOcr.sonuc = [...bulunan].map(([no, tutar]) => ({no, tutar, a: kayit.find(a=>kNo(a)===no)}));
+    besOcr.sonuc = [...bulunan].map(([no, tutar]) => ({no, tutar, a: kayit.find(a=>kNo(a)===no), supheli: supheli.has(no)}));
     besOcr.okunamayan = [...okunamayan.keys()].filter(no=>!bulunan.has(no)).map(no => ({no, satir: okunamayan.get(no), a: kayit.find(a=>kNo(a)===no)}));
     besOcr.toplam = toplam; besOcr.durum = besOcr.sonuc.length || besOcr.okunamayan.some(x=>x.a) ? "hazir" : "bos";
   } catch(e){ besOcr.durum = "hata"; besOcr.hata = e?.message || String(e); }
@@ -2084,7 +2099,7 @@ function besOcrCiz(){
     : O.durum==="bos" ? `<p class="muted">Görüntülerde sözleşme numarası ve tutar bulunamadı. AgeSA'da <b>Birikimlerim → Sevdiklerim / Kendim</b> listesinin görüntüsünü seçin.</p>`
     : `${O.toplam==null ? "" : kismi ? `<div class="muted" style="margin:4px 0 8px;font-size:13px">ℹ️ Görüntülerde ${O.sonuc.length}/${O.sonuc.length+eksikK.length} sözleşme var. AgeSA'nın üstteki ${fTL2n.format(O.toplam)} toplamı tüm sözleşmeleri kapsar; bu yüzden tutmaması normal. Okunan ${O.sonuc.length} sözleşme güncellenir; diğerleri (${[...new Set(eksikK.map(a=>(a.kisi||"").split(" ")[0]))].map(esc).join(", ")}) olduğu gibi kalır. Hepsini birlikte güncellemek için “Sevdiklerim” ve “Kendim” sekmelerinin görüntülerini birlikte seçin.</div>`
         : `<div class="${tutuyor?"pos":"neg"}" style="margin:4px 0 8px;font-weight:600">${tutuyor ? "✓ Toplam AgeSA ile tutuyor" : "⚠ Toplam tutmuyor — bir tutar yanlış okunmuş olabilir, kontrol edin"} · ${fTL2n.format(top)}${tutuyor?"":" / "+fTL2n.format(O.toplam)}</div>`}
-      ${eslesen.map(x => { const e = sayi(x.a.toplam) || 0, f = x.tutar - e; return `<div class="row" style="padding:8px 0"><div><b>${esc(x.a.kisi||"")}</b><div class="muted" style="font-size:12px">${esc(x.no)} · eski ${fTL2n.format(e)}</div></div>
+      ${eslesen.map(x => { const e = sayi(x.a.toplam) || 0, f = x.tutar - e; return `<div class="row" style="padding:8px 0"><div><b>${esc(x.a.kisi||"")}</b><div class="muted" style="font-size:12px">${esc(x.no)} · eski ${fTL2n.format(e)}${x.supheli ? ` · <span class="neg">⚠ iki okuma farklı çıktı, kontrol edin</span>` : ""}</div></div>
         <div class="r"><b>${fTL2n.format(x.tutar)}</b><div class="${f>=0?"pos":"neg"}" style="font-size:12px">${f>=0?"+":"−"}${fTL2n.format(Math.abs(f))}</div></div></div>`; }).join("")}
       ${(O.okunamayan||[]).filter(x=>x.a).map(x => `<div style="padding:8px 0;border-top:1px dashed var(--line,#8884)"><div class="row" style="gap:8px"><div style="flex:1;min-width:0"><b>${esc(x.a.kisi||"")}</b><div class="neg" style="font-size:12px">${esc(x.no)} · tutar okunamadı · eski ${fTL2n.format(sayi(x.a.toplam)||0)}</div></div>
           <input data-bocrel="${esc(x.no)}" inputmode="decimal" placeholder="Tutarı yazın" style="width:42%" aria-label="${esc(x.no)} güncel tutar"></div>
