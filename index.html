@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 89; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 90; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:90, t:"2026-12-15", n:["Yeni kategori: Vadesiz Mevduat — banka, hesap/şube notu, hesap sahibi, bakiye ve para birimi (TRY, USD, EUR, GBP); döviz hesapları güncel kurla değerlenir"]},
   {s:89, t:"2026-12-15", n:["Vadeli mevduat bağlantısı: hesap notu farklı olsa da aynı banka ve aynı sahipteki tek mevduatı yeniler (vade yenilemede çift kayıt oluşmaz)"]},
   {s:88, t:"2026-12-14", n:["BES ekran okuma: AgeSA kartlarındaki yeşil \"Katılımcı\" etiketi tutarın rakamlarını bozuyordu (E955416 3.634.547,67 yerine 2.624.547,67 okunuyordu). Görüntü artık siyah-beyaza çevrilip okunuyor; toplam orijinal görüntüden alınıyor","İki okuma farklı tutar verirse sözleşmenin yanında \"kontrol edin\" uyarısı çıkar"]},
   {s:87, t:"2026-12-14", n:["BES ekran okuma: 1.000 TL altındaki tutarlar, \"TL/₺\" işareti okunamayan tutarlar ve uzun kartlar artık okunur (E955416 gibi sözleşmeler)","BES: yazı tanıma sözleşme numarasındaki rakamları harf okuduysa (5→S, 1→l…) düzeltilir; kayıtlı sözleşmeyle eşleşir","BES: yine de tutarı okunamayan sözleşmenin tutarı aynı pencerede elle yazılıp güncellenebilir"]},
@@ -436,18 +437,19 @@ const TYPES = {
   fon:{ad:"Yatırım Fonu", renk:"#1baf7a", koyu:"#199e70"},
   bes:{ad:"BES", renk:"#e87ba4", koyu:"#d55181"},
   mevduat:{ad:"Vadeli Mevduat", renk:"#e34948", koyu:"#e66767"},
+  vadesiz:{ad:"Vadesiz Mevduat", renk:"#0f8a9d", koyu:"#2aa9bc"},
   alacak:{ad:"Alacak", renk:"#2b8a3e"},
   borc:{ad:"Borç", renk:"#c92a2a"},
   gayrimenkul:{ad:"Gayrimenkul", renk:"#8a6a3a", koyu:"#b08d57"}
 };
 const isBA = a => a.type==="alacak" || a.type==="borc";
-const PASTA_SIRA = ["nakit","bist","fon","altin","bes","abd","kripto","mevduat","gumus","gayrimenkul"]; // renk sırası doğrulandı; dilimler bu sırada
+const PASTA_SIRA = ["nakit","bist","fon","altin","bes","abd","kripto","mevduat","vadesiz","gumus","gayrimenkul"]; // renk sırası doğrulandı; dilimler bu sırada
 const renkOf = k => (matchMedia("(prefers-color-scheme: dark)").matches ? TYPES[k].koyu : TYPES[k].renk) || TYPES[k].renk;
 let filtre = null; // Varlıklar'da tek kategori
 const ALTIN = {gram24:"Gram (24 ayar)", gram22:"Gram (22 ayar)", ceyrek:"Çeyrek", yarim:"Yarım", tam:"Tam", cumhuriyet:"Cumhuriyet", ons:"Ons"};
 const KONUM = {kasa:"Özel kasa", banka:"Banka", araci:"Aracı kurum", emeklilik:"Emeklilik şirketi", borsa:"Kripto borsası", diger:"Diğer"};
 const BORSALAR = ["Binance","BtcTurk","Paribu","OKX","Bybit","Coinbase","Kraken","Bitget","Donanım cüzdanı (Ledger, Trezor…)","Diğer"];
-const VARSAYILAN_KONUM = {altin:"kasa", gumus:"kasa", nakit:"kasa", bist:"araci", abd:"araci", fon:"araci", bes:"emeklilik", kripto:"borsa", mevduat:"banka"};
+const VARSAYILAN_KONUM = {altin:"kasa", gumus:"kasa", nakit:"kasa", bist:"araci", abd:"araci", fon:"araci", bes:"emeklilik", kripto:"borsa", mevduat:"banka", vadesiz:"banka"};
 const PARA = ["TRY","USD","EUR","GBP"];
 const CG = {BTC:"bitcoin",ETH:"ethereum",USDT:"tether",USDC:"usd-coin",BNB:"binancecoin",SOL:"solana",XRP:"ripple",ADA:"cardano",DOGE:"dogecoin",AVAX:"avalanche-2",DOT:"polkadot",TRX:"tron",LINK:"chainlink",LTC:"litecoin",TON:"the-open-network",SHIB:"shiba-inu",POL:"polygon-ecosystem-token",MATIC:"polygon-ecosystem-token",ATOM:"cosmos",XLM:"stellar",NEAR:"near",ONDO:"ondo-finance",XTZ:"tezos",ENJ:"enjincoin",EOS:"vaulta",A:"vaulta",TWT:"trust-wallet-token",DASH:"dash",DIA:"dia-data",ONT:"ontology",CHZ:"chiliz",THETA:"theta-token",CELR:"celer-network",AXS:"axie-infinity",ALICE:"my-neighbor-alice",RVN:"ravencoin",FLR:"flare-networks",SAND:"the-sandbox",MANA:"decentraland",ETHW:"ethereum-pow-iou",NEO:"neo",FET:"fetch-ai",GRT:"the-graph",APT:"aptos",ARB:"arbitrum",OP:"optimism",SUI:"sui",PEPE:"pepe",UNI:"uniswap",AAVE:"aave",FIL:"filecoin",ALGO:"algorand",HBAR:"hedera-hashgraph",ICP:"internet-computer",RNDR:"render-token",RENDER:"render-token"};
 const cgId = s => CG[String(s||"").toUpperCase()] || String(s||"").toLowerCase().trim();
@@ -543,7 +545,7 @@ function birimTL(a){
     case "kripto": return prices.crypto[cgId(a.symbol)]?.try ?? null;
     case "altin": return prices.gold[a.unit||"gram24"] ?? null;
     case "gumus": return prices.silver.gram ?? null;
-    case "nakit": case "alacak": case "borc": return (a.cur||"TRY")==="TRY" ? 1 : (prices.fx[a.cur] ?? null);
+    case "nakit": case "vadesiz": case "alacak": case "borc": return (a.cur||"TRY")==="TRY" ? 1 : (prices.fx[a.cur] ?? null);
     case "bist": { const c=canliFiyat(a); return c ? c.p : sayi(a.manualPrice); }
     case "fon": case "bes": { if (a.hesap) return besDeger(a).deger; const c=canliFiyat(a); if (c) return c.p; const p=sayi(a.manualPrice), k=kurTL(a.fiyatCur); return (p!=null && k!=null) ? p*k : null; }
     case "abd": { const c=canliFiyat(a), p = c ? c.p : sayi(a.manualPrice); return (p!=null && prices.fx.USD) ? p*prices.fx.USD : null; }
@@ -1270,7 +1272,7 @@ function iceAktarKontrol(){
   const w = document.createElement("div"); w.className = "gp"; w.id = "icePencere";
   w.innerHTML = `<div class="gp-kart"><div style="font-size:18px;font-weight:700">Portföye eklensin mi?</div>
     <p class="muted" style="margin:4px 0 8px">${esc(iceBekleyen.n||"")} — ${L.length} kalem. Aynı hisse aynı kurumda zaten varsa adedi güncellenir.</p>
-    ${L.map(x=> x.t==="mevduat" ? `<div class="row"><span><b>${esc(x.b||"Vadeli mevduat")}</b><div class="muted" style="font-size:12px">${esc(x.y||"")}${x.sh?" · 👤 "+esc(x.sh):""} · %${fN.format(x.fo||0)} · ${esc(x.bs||"")} → ${esc(x.vd||"")}</div></span><b>${fTL2n.format(x.q)}${x.vt?`<div class="muted" style="font-size:12px;font-weight:400">vade sonu ${fTL2n.format(x.vt)}</div>`:""}</b></div>`
+    ${L.map(x=> x.t==="vadesiz" ? `<div class="row"><span><b>${esc(x.b||"Vadesiz mevduat")}</b><div class="muted" style="font-size:12px">Vadesiz${x.y?" · "+esc(x.y):""}${x.sh?" · 👤 "+esc(x.sh):""}</div></span><b>${fN.format(x.q)} ${esc(x.cur||"TRY")}</b></div>` : x.t==="mevduat" ? `<div class="row"><span><b>${esc(x.b||"Vadeli mevduat")}</b><div class="muted" style="font-size:12px">${esc(x.y||"")}${x.sh?" · 👤 "+esc(x.sh):""} · %${fN.format(x.fo||0)} · ${esc(x.bs||"")} → ${esc(x.vd||"")}</div></span><b>${fTL2n.format(x.q)}${x.vt?`<div class="muted" style="font-size:12px;font-weight:400">vade sonu ${fTL2n.format(x.vt)}</div>`:""}</b></div>`
       : x.sh && x.t!=="bes" ? `<div class="row"><span><b>${esc(x.s||"")}</b> <span class="muted">${esc(ad(x))}</span><div class="muted" style="font-size:12px">${esc(x.y||"")} · 👤 ${esc(x.sh)}</div></span><b>${x.q!=null?fN.format(x.q)+((x.t==="fon"||x.t==="bes")?" pay":" adet"):""}</b></div>`
       : (x.t==="altin"||x.t==="gumus") ? `<div class="row"><span><b>${x.t==="altin"?"Altın · "+esc(ALTIN[x.u||"gram24"]||""):"Gümüş"}</b><div class="muted" style="font-size:12px">${esc(x.y||"")}${x.dt?" · alış "+new Date(x.dt).toLocaleDateString("tr-TR"):""}</div></span><b>${fN.format(x.q)} ${x.t==="gumus"||(x.u||"gram24").startsWith("gram")?"gr":"adet"}${x.c!=null?`<div class="muted" style="font-size:12px;font-weight:400">maliyet ${fTL2n.format(x.c)}</div>`:""}</b></div>` : x.h ? `<div class="row"><span><b>BES · ${esc(x.k)}</b><div class="muted" style="font-size:12px">${esc([x.y, x.pl, x.n].filter(Boolean).join(" · "))}${(x.f||[]).length?` · ${x.f.length} fon`:""} · ${esc(x.z||"")}</div></span><b>${fTL2n.format(x.v)}${x.c!=null?`<div class="muted" style="font-size:12px;font-weight:400">katkı ${fTL2n.format(x.c)}${x.d?` · devlet ${fTL2n.format(x.d)}`:""}</div>`:""}</b></div>` : `<div class="row"><span><b>${esc(x.s)}</b> <span class="muted">${esc(ad(x))}</span><div class="muted" style="font-size:12px">${esc(x.y)}</div></span><b>${x.q!=null?(x.t==="kripto"?new Intl.NumberFormat("tr-TR",{maximumFractionDigits:8}).format(x.q)+" "+x.s:fN.format(x.q)+((x.t==="fon"||x.t==="bes")?" pay":" adet")):""}${x.c!=null?`<div class="muted" style="font-size:12px;font-weight:400">maliyet ${x.cc==="EUR" ? new Intl.NumberFormat("tr-TR",{maximumFractionDigits:6}).format(x.c)+" €" : (x.cc==="USD"?fUSD2:fTL2n).format(x.c)}${x.ct==="toplam"?" toplam":" / adet"}</div>`:""}</b></div>`).join("")}
     <button class="btn" id="iceEvet">Ekle</button><button class="btn ghost" id="iceHayir">Vazgeç</button></div>`;
@@ -1294,6 +1296,13 @@ function iceAktarKontrol(){
         const m = {type:tip, qty:x.q, konum:x.kn||"banka", konumNot:x.y||"", date:x.dt||"", ...(tip==="altin"?{unit:x.u||"gram24"}:{})};
         if (x.c!=null) Object.assign(m, {cost:x.c, costTip:x.ct||"toplam", costCur:x.cc||"TRY"});
         const var_ = S.assets.find(a => a.type===tip && (a.konumNot||"")===(x.y||"") && (a.date||"")===(x.dt||"") && (tip!=="altin" || (a.unit||"gram24")===(x.u||"gram24")));
+        if (var_){ Object.assign(var_, m); guncel++; } else { S.assets.push({id:crypto.randomUUID(), ...m}); yeni++; }
+        continue;
+      }
+      if (tip==="vadesiz"){   // vadesiz: banka + hesap notu + sahip + para birimi ile eşleşir
+        const not = x.y ? x.b+" · "+x.y : (x.b||"");
+        const m = {type:"vadesiz", banka:x.b||"", hesapNot:x.y||"", qty:x.q, cur:x.cur||"TRY", konum:"banka", konumNot:not, ...(x.sh?{sahip:x.sh}:{})};
+        const var_ = S.assets.find(a => a.type==="vadesiz" && (a.konumNot||"")===not && (a.sahip||"")===(x.sh||"") && (a.cur||"TRY")===(x.cur||"TRY"));
         if (var_){ Object.assign(var_, m); guncel++; } else { S.assets.push({id:crypto.randomUUID(), ...m}); yeni++; }
         continue;
       }
@@ -1498,7 +1507,7 @@ function rpCiz(){
   const SAG = RPW-RPM-30, DEGX = RPW-RPM-330, SOLW = DEGX-RPM-30-260;   // K/Z sütunu sağ kenar, değer sütunu sağ kenar, sol metin genişliği
   const khTL = kh => kh ? (kh.tl ? kh.tutar : kh.tutar*(kurTL(kh.pb)||0)) : null;
   const isaret = v => v>=0 ? "+" : "−";
-  const birimAd = a => a.type==="fon"||a.type==="bes" ? "pay" : a.type==="altin" ? (a.unit==="gram"||!a.unit ? "gr" : "adet") : a.type==="nakit"||isBA(a) ? (a.cur||"TRY") : a.type==="kripto" ? String(a.symbol||"").toUpperCase() : "adet";
+  const birimAd = a => a.type==="fon"||a.type==="bes" ? "pay" : a.type==="altin" ? (a.unit==="gram"||!a.unit ? "gr" : "adet") : a.type==="nakit"||a.type==="vadesiz"||isBA(a) ? (a.cur||"TRY") : a.type==="kripto" ? String(a.symbol||"").toUpperCase() : "adet";
   const baslik = (k, ozet, devam) => { sigar(devam ? 200 : 330); const ren = TYPES[k].renk;
     g.save(); g.beginPath(); g.roundRect(RPM, y, RPW-2*RPM, 84, [26,26,0,0]); g.fillStyle = ren; g.fill(); g.restore();
     yazi(TYPES[k].ad + (devam?" (devam)":""), RPM+30, y+55, 34, 800, "#fff", "left", 800);
@@ -1636,7 +1645,7 @@ function varlikDonemGetiri(a, d){
     case "altin": return K.ALTIN ?? null;
     case "gumus": return K.GUMUS ?? null;
     case "kripto": return cgId(a.symbol)==="bitcoin" ? (K.BTC ?? null) : null;
-    case "nakit": { const c = a.cur||"TRY"; return c==="TRY" ? 0 : c==="USD" ? (K.USD ?? null) : c==="EUR" ? (K.EUR ?? null) : null; }
+    case "nakit": case "vadesiz": { const c = a.cur||"TRY"; return c==="TRY" ? 0 : c==="USD" ? (K.USD ?? null) : c==="EUR" ? (K.EUR ?? null) : null; }
     case "mevduat": {
       const bas = fonGetiri?.donem?.[d], bit = fonGetiri?.ref; if (!bas || !bit) return null;
       const m = mevduatHesap(a), gun = (new Date(bit) - new Date(bas))/GUN, r = m.oran*(1-m.stopaj/100)*gun/365;
@@ -1739,7 +1748,7 @@ function yogunlukUyarilari(){
   for (const [k, v] of Object.entries(sym)) if (v/top >= 0.2) u.push({c:"neg", m:`${k.split(":")[1]} tek başına portföyün %${fN2.format(v/top*100)}'i`, a:"Tek bir varlıkta yüksek yoğunluk riski artırır."});
   const tip = {}; for (const a of S.assets){ if (isBA(a)) continue; tip[a.type] = (tip[a.type]||0) + (degerTL(a)||0); }
   for (const [k, v] of Object.entries(tip)) if (v/top >= 0.5) u.push({c:"uyari", m:`${TYPES[k].ad} portföyün %${fN2.format(v/top*100)}'i`, a:"Tek varlık sınıfı ağırlığı yüksek."});
-  const tl = S.assets.filter(a=>a.type==="nakit" && (a.cur||"TRY")==="TRY").reduce((x,a)=>x+(degerTL(a)||0),0);
+  const tl = S.assets.filter(a=>(a.type==="nakit"||a.type==="vadesiz") && (a.cur||"TRY")==="TRY").reduce((x,a)=>x+(degerTL(a)||0),0);
   if (tl/top >= 0.15){ const t1 = analiz?.tufe?.length ? analiz.tufe[analiz.tufe.length-1][1] : null;
     u.push({c:"uyari", m:`TL nakit portföyün %${fN2.format(tl/top*100)}'i`, a:`Faizsiz TL, enflasyon kadar değer kaybeder${t1?` (yıllık TÜFE %${fN2.format(t1)})`:""}.`}); }
   return u;
@@ -2613,7 +2622,7 @@ function pasta(grup, top){
     const t = toplam(S.assets.filter(a=>a.type===d.k)), kz = t.kz, c = kz==null ? "" : kz>=0 ? "pos" : "neg";
     return `<div class="row tap" data-kat="${d.k}">
     <span><span class="dot" style="background:${renkOf(d.k)}"></span>${TYPES[d.k].ad}
-      ${kz!=null?`<div class="${c}" style="font-size:12px;margin-left:14px;font-weight:600">${gizli?"••••":(kz>=0?"+":"−")+para(Math.abs(kz))} (${yuzde(t.kzOran)}) ${kz>=0?"kâr":"zarar"}</div>`:d.k==="nakit"?"":`<div class="muted" style="font-size:11px;margin-left:14px">maliyet girilmemiş</div>`}</span>
+      ${kz!=null?`<div class="${c}" style="font-size:12px;margin-left:14px;font-weight:600">${gizli?"••••":(kz>=0?"+":"−")+para(Math.abs(kz))} (${yuzde(t.kzOran)}) ${kz>=0?"kâr":"zarar"}</div>`:(d.k==="nakit"||d.k==="vadesiz")?"":`<div class="muted" style="font-size:11px;margin-left:14px">maliyet girilmemiş</div>`}</span>
     <span class="r"><b>%${(d.o*100).toFixed(d.o<0.1?1:0)}</b> <span class="muted">${para(d.v)}</span> <span class="muted">›</span></span></div>`; }).join("")}</div>`;
 }
 const fKisa = v0 => { const k = gosterPB!=="TRY" ? PB[gosterPB].kur() : 1, sem = k && gosterPB==="USD" ? "$" : k && gosterPB==="EUR" ? "€" : "₺", v = k ? v0/k : v0; return v>=1e6 ? sem+new Intl.NumberFormat("tr-TR",{maximumFractionDigits:2}).format(v/1e6)+" mn" : v>=1e3 ? sem+new Intl.NumberFormat("tr-TR",{maximumFractionDigits:0}).format(v/1e3)+" bin" : sem+fN2.format(v); };
@@ -2763,6 +2772,7 @@ function etiket(a){
   if (a.type==="altin") return "Altın · "+(ALTIN[a.unit]||"");
   if (a.type==="gumus") return "Gümüş";
   if (a.type==="nakit") return "Nakit · "+a.cur;
+  if (a.type==="vadesiz") return (a.banka||"Vadesiz") + " · " + (a.cur||"TRY");
   if (isBA(a)) return a.kisi || "";
   if (a.hesap) return "BES · "+(a.kisi||"");
   if ((a.type==="bist"||a.type==="abd") && canli?.adlar?.[a.type]?.[String(a.symbol||"").toUpperCase()]) return String(a.symbol).toUpperCase()+" · "+canli.adlar[a.type][String(a.symbol).toUpperCase()];
@@ -2777,6 +2787,7 @@ function miktar(a){
   if (a.type==="altin") return q+" adet/gr";
   if (a.type==="gumus") return q+" gr";
   if (a.type==="nakit") return q+" "+a.cur;
+  if (a.type==="vadesiz") return [esc(a.hesapNot||""), q+" "+(a.cur||"TRY")].filter(Boolean).join(" · ");
   if (a.hesap){ const g = besGun(a); return `${[a.plan, a.sozNo].filter(Boolean).map(esc).join(" · ")}${a.plan||a.sozNo?" · ":""}${(a.fonlar||[]).length?(a.fonlar.length+" fon · "):""}${a.tarih?`ekran ${g===0?"bugün":g+" gün önce"}`:"tarih yok"}${g>=7?' · <span class="neg">güncellenmeli</span>':""}`; }
   if (a.type==="fon" || a.type==="bes") return new Intl.NumberFormat("tr-TR",{maximumFractionDigits:2}).format(+a.qty||0)+" pay";
   if (a.type==="mevduat"){
@@ -2967,7 +2978,7 @@ function gunlukTL(a){
   if (a.type==="kripto") ch = prices.crypto[cgId(a.symbol)]?.ch;
   else if (a.type==="altin") ch = ["gram24","gram22","ons"].includes(a.unit||"gram24") ? C.gram24 : (C.ceyrek ?? C.gram24);
   else if (a.type==="gumus") ch = C.gumus;
-  else if (a.type==="nakit") ch = (a.cur||"TRY")==="TRY" ? 0 : C[a.cur];
+  else if (a.type==="nakit"||a.type==="vadesiz") ch = (a.cur||"TRY")==="TRY" ? 0 : C[a.cur];
   else if (a.type==="bes" && a.hesap){   // fon dağılımına göre ağırlıklı
     let w = 0, t = 0; for (const f of a.fonlar||[]){ const c = canli?.fon?.[f.k]?.ch, v = sayi(f.tutar)||0; if (c!=null){ w += v; t += v*c; } }
     ch = w ? t/w : null; }
@@ -2978,7 +2989,7 @@ function gunlukTL(a){
      Böylece ör. USD nakit USD görünümünde 0, TL nakit ise doların TL karşısındaki hareketi kadar değişir. */
   if (gosterPB!=="TRY"){
     if (a.type==="kripto" && gosterPB==="USD" && prices.crypto[cgId(a.symbol)]?.chU!=null) ch = prices.crypto[cgId(a.symbol)].chU;
-    else if (a.type==="nakit" && a.cur===gosterPB) ch = 0;
+    else if ((a.type==="nakit"||a.type==="vadesiz") && (a.cur||"TRY")===gosterPB) ch = 0;
     else { const k = C[gosterPB]; if (k!=null) ch = ((1 + ch/100) / (1 + k/100) - 1) * 100; }
   }
   return d * ch / (100 + +ch);
@@ -2989,7 +3000,7 @@ function bugunDagilim(top){
   const l = S.assets.filter(a=>!isBA(a)), tur = {}, kalem = new Map();
   for (const a of l){ const g = gunlukTL(a); if (g==null || Math.abs(g) < 0.5) continue;
     const k = a.hesap ? "bes" : a.type; tur[k] = (tur[k]||0) + g;
-    const ad = a.hesap ? etiket(a) : a.type==="altin" ? "Altın · "+(ALTIN[a.unit||"gram24"]||"") : a.type==="gumus" ? "Gümüş" : a.type==="nakit" ? "Nakit · "+(a.cur||"TRY") : String(a.symbol||etiket(a)).toUpperCase();
+    const ad = a.hesap ? etiket(a) : a.type==="altin" ? "Altın · "+(ALTIN[a.unit||"gram24"]||"") : a.type==="gumus" ? "Gümüş" : a.type==="nakit" ? "Nakit · "+(a.cur||"TRY") : a.type==="vadesiz" ? (a.banka||"Vadesiz")+" · "+(a.cur||"TRY") : String(a.symbol||etiket(a)).toUpperCase();
     const key = a.type+"|"+ad, o = kalem.get(key) || {ad, tip:a.type, g:0, v:0, id:a.id}; o.g += g; o.v += degerTL(a)||0; kalem.set(key, o); }
   const turlar = Object.entries(tur).sort((x,y)=>Math.abs(y[1])-Math.abs(x[1]));
   if (!turlar.length) return "";
@@ -3194,6 +3205,11 @@ function form(){
     case "altin": ozel = `<label>Cins</label>${sel("unit",ALTIN,a.unit)}<label>Miktar (adet veya gram)</label><input name="qty" inputmode="decimal" value="${v("qty")}">`; break;
     case "gumus": ozel = `<label>Miktar (gram)</label><input name="qty" inputmode="decimal" value="${v("qty")}">`; break;
     case "nakit": ozel = `<label>Para birimi</label>${sel("cur",Object.fromEntries(PARA.map(p=>[p,p])),a.cur)}<label>Tutar</label><input name="qty" inputmode="decimal" value="${v("qty")}">`; break;
+    case "vadesiz": ozel = `<label>Banka</label><input name="banka" value="${v("banka")}" placeholder="ör. Halkbank, Garanti BBVA">
+      <label>Hesap / şube notu (isteğe bağlı)</label><input name="hesapNot" value="${v("hesapNot")}" placeholder="ör. Üsküdar şubesi, maaş hesabı">
+      <label>Hesap sahibi (isteğe bağlı — ör. Ieva Kargılı)</label><input name="sahip" value="${v("sahip")}">
+      <label>Bakiye</label><div style="display:flex;gap:8px"><input name="qty" inputmode="decimal" value="${v("qty")}" style="flex:2"><select style="flex:1" name="cur">${PARA.map(c=>`<option value="${c}" ${(a.cur||"TRY")===c?"selected":""}>${c}</option>`).join("")}</select></div>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Bakiye değiştikçe Düzenle'den güncelleyin. Döviz hesapları güncel kurla TL'ye çevrilir.</p>`; break;
     case "kripto": ozel = `<label>Sembol (ör. BTC, ETH, SOL)</label><input name="symbol" autocapitalize="characters" value="${v("symbol")}"><label>Miktar</label><input name="qty" inputmode="decimal" value="${v("qty")}">`; break;
     case "bist": ozel = hisseAramaHTML(a) + `<label>Hisse kodu (ör. THYAO)</label><input name="symbol" autocapitalize="characters" value="${v("symbol")}"><label>Adet</label><input name="qty" inputmode="decimal" value="${v("qty")}"><label>Güncel fiyat (TL) — canlı fiyat bulunursa otomatik kullanılır, bulunmazsa bu</label><input name="manualPrice" inputmode="decimal" value="${v("manualPrice")}">`; break;
     case "abd": ozel = hisseAramaHTML(a) + `<label>Hisse kodu (ör. AAPL, GOOGL)</label><input name="symbol" autocapitalize="characters" value="${v("symbol")}"><label>Adet</label><input name="qty" inputmode="decimal" value="${v("qty")}"><label>Güncel fiyat (USD) — canlı fiyat bulunursa otomatik kullanılır, bulunmazsa bu</label><input name="manualPrice" inputmode="decimal" value="${v("manualPrice")}">`; break;
@@ -3215,7 +3231,7 @@ function form(){
       <label>Vade tarihi (isteğe bağlı)</label><input name="vade" type="date" value="${v("vade")}">
       <label>Not (ör. "kredi kartı", "elden verildi")</label><input name="not" value="${v("not")}">`; break;
   }
-  const ba = isBA(a) || a.type==="mevduat" || (a.type==="bes" && a.hesap) || a.type==="gayrimenkul";
+  const ba = isBA(a) || a.type==="mevduat" || a.type==="vadesiz" || (a.type==="bes" && a.hesap) || a.type==="gayrimenkul";
   const yapistir = a.id ? "" : `<div class="card"><b>🔗 Claude'un gönderdiği bağlantı</b>
     <p class="muted" style="margin:4px 0 8px;font-size:13px">Ana ekrandaki uygulamada bağlantılar Safari'de açılır. Bağlantıyı sohbetten kopyalayıp burada yapıştırın.</p>
     <button class="btn ghost" data-act="iceYapistir" style="margin:0">Panodan yapıştır ve ekle</button>
@@ -3390,6 +3406,11 @@ document.addEventListener("submit", async e => {
     if (!o.vade) return toast("Vade sonu tarihini girin");
     o.banka=o.banka.trim(); o.cur ||= "TRY"; o.konum="banka"; o.konumNot=o.hesapNot||""; delete o.cost;
     for (const k of ["oran","stopaj","vadeTutar"]) o[k] = sayi(o[k]);
+  }
+  if (o.type==="vadesiz") {
+    if (!String(o.banka||"").trim()) return toast("Banka adını girin");
+    o.banka=o.banka.trim(); o.cur ||= "TRY"; o.konum="banka"; o.konumNot=String(o.hesapNot||"").trim() ? o.banka+" · "+o.hesapNot.trim() : o.banka; delete o.cost;
+    if (!String(o.sahip||"").trim()) delete o.sahip;
   }
   if (isBA(o)) { if (!String(o.kisi||"").trim()) return toast("Kişi veya kurum girin"); o.kisi=o.kisi.trim(); o.cur ||= "TRY"; delete o.konum; delete o.cost; }
   if (["kripto","bist","abd","fon","bes"].includes(o.type) && !String(o.symbol||"").trim()) return toast("Sembol / kod girin");
