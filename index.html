@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 90; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 91; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:91, t:"2026-12-15", n:["Vadeli mevduat: ekran görüntüsünden ekle / güncelle — anapara, faiz, tarihler, stopaj, vade sonu tutarı ve hesap no okunur; aynı hesap no, yenilenen hesap (eski vade sonu = yeni anapara) veya bankadaki tek hesap bulunursa yeni kayıt açılmaz, o hesap güncellenir","Son vadeli hesap işlemi 14 gün içinde geri alınabilir"]},
   {s:90, t:"2026-12-15", n:["Yeni kategori: Vadesiz Mevduat — banka, hesap/şube notu, hesap sahibi, bakiye ve para birimi (TRY, USD, EUR, GBP); döviz hesapları güncel kurla değerlenir"]},
   {s:89, t:"2026-12-15", n:["Vadeli mevduat bağlantısı: hesap notu farklı olsa da aynı banka ve aynı sahipteki tek mevduatı yeniler (vade yenilemede çift kayıt oluşmaz)"]},
   {s:88, t:"2026-12-14", n:["BES ekran okuma: AgeSA kartlarındaki yeşil \"Katılımcı\" etiketi tutarın rakamlarını bozuyordu (E955416 3.634.547,67 yerine 2.624.547,67 okunuyordu). Görüntü artık siyah-beyaza çevrilip okunuyor; toplam orijinal görüntüden alınıyor","İki okuma farklı tutar verirse sözleşmenin yanında \"kontrol edin\" uyarısı çıkar"]},
@@ -2309,6 +2310,190 @@ document.addEventListener("click", async e => {
   if (!dekontOcr || dekontOcr.durum!=="hazir" || !e.target.closest?.("#dekontPencere")) return;
   dekontOku(); document.getElementById("dekontKontrol").innerHTML = dekontKontrolHTML(dekontOcr.v);
 }));
+/* ============ Vadeli mevduat: ekran görüntüsünden ekle / güncelle (yazı tanıma telefonda; görüntü hiçbir yere gönderilmez) ============ */
+let mevOcr = null;   // {durum, ilerleme, v:{...}, hata}
+const mevAscii = s => String(s||"").toLocaleLowerCase("tr-TR").replace(/ı/g,"i").replace(/ş/g,"s").replace(/ç/g,"c").replace(/ğ/g,"g").replace(/ü/g,"u").replace(/ö/g,"o").replace(/[éè]/g,"e").replace(/â/g,"a");
+function mevTutarlar(s){   // satırdaki TR biçimli tutarlar (1.234.567,89 · 38,50)
+  return [...String(s).matchAll(/(\d{1,3}(?:[.,]\d{3})+|\d+)[.,](\d{2})(?!\d)/g)].map(m => +(m[1].replace(/[.,]/g,"") + "." + m[2]));
+}
+function mevTarih(s){ const m = String(s).match(/(\d{2})[./-](\d{2})[./-](\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; }
+const MEV_BANKA = [[/halk\s*bank/,"Halkbank"],[/garanti/,"Garanti BBVA"],[/ziraat/,"Ziraat Bankası"],[/is\s*bank|turkiye\s*is\s*banka/,"İş Bankası"],[/yapi\s*kredi/,"Yapı Kredi"],
+  [/akbank/,"Akbank"],[/vakif/,"VakıfBank"],[/qnb|finansbank/,"QNB"],[/\bteb\b|turk ekonomi/,"TEB"],[/deniz\s*bank/,"DenizBank"],[/enpara/,"Enpara"],[/\bing\b/,"ING"],
+  [/kuveyt/,"Kuveyt Türk"],[/albaraka/,"Albaraka"],[/odea/,"Odeabank"],[/fibabanka/,"Fibabanka"],[/seker\s*bank/,"Şekerbank"],[/nurol/,"Nurol Bank"]];
+function mevMetinCoz(metin){
+  const ham = String(metin).split(/\n+/).map(s=>s.trim()).filter(Boolean), L = ham.map(mevAscii);
+  const v = {ana:null, vadeTutar:null, oran:null, net:null, brut:null, stopajTL:null, bas:null, vade:null, hesapNo:null, sube:null, banka:null, cur:"TRY"};
+  const bul = re => L.findIndex(s => re.test(s));
+  const tutarAl = (re, dis) => { const i = L.findIndex(s => re.test(s) && !(dis && dis.test(s))); if (i < 0) return null;
+    const son = L[i].split(re).pop(), t = mevTutarlar(son); if (t.length) return t[0];
+    const n = mevTutarlar(L[i+1]||""); return n.length ? n[0] : null; };
+  const tarihAl = re => { const i = bul(re); if (i < 0) return null; return mevTarih(L[i]) || mevTarih(L[i+1]||""); };
+  // iki sütunlu başlık (Halkbank): "Ana Para   Vade Sonu Tutarı" / alt satırda iki tutar
+  const ikili = L.findIndex(s => /ana\s*para(?!n)/.test(s) && /vade\s*sonu\s*tutar/.test(s));
+  if (ikili >= 0 && !mevTutarlar(L[ikili]).length){ const t = mevTutarlar(L[ikili+1]||""); if (t.length >= 2){ v.ana = t[0]; v.vadeTutar = t[1]; } }
+  v.ana ??= tutarAl(/ana\s*para(?!n)|anapara(?!n)/, /aktarila/);
+  v.ana ??= tutarAl(/(^|\s)bakiye/, /kullanilabilir|hareket/);
+  v.vadeTutar ??= tutarAl(/vade\s*sonu\s*(tutar|deger)/);
+  { const i = bul(/faiz\s*(oran|\(|%)/); if (i >= 0){ const m = (L[i].split(/faiz/).pop() + " " + (mevTutarlar(L[i]).length ? "" : (L[i+1]||""))).match(/(\d{1,2})[.,](\d{1,2})/); if (m) v.oran = +(m[1]+"."+m[2]); } }
+  v.net = tutarAl(/net\s*faiz/) ?? tutarAl(/faiz\s*tutar/, /brut/);
+  v.brut = tutarAl(/(toplam|brut)\s*faiz/);
+  v.stopajTL = tutarAl(/stopaj/);
+  v.bas = tarihAl(/baslang/);
+  v.vade = tarihAl(/vade\s*(sonu|bitis)\s*tarih|bitis\s*tarih/);
+  if (/doviz\s*kodu\s*(usd|eur|gbp)/.test(L.join(" "))) v.cur = L.join(" ").match(/doviz\s*kodu\s*(usd|eur|gbp)/)[1].toUpperCase();
+  else if (/\d,\d{2}\s*(usd|\$)/.test(L.join(" "))) v.cur = "USD"; else if (/\d,\d{2}\s*(eur|€)/.test(L.join(" "))) v.cur = "EUR";
+  // hesap no: "752 - JA021609 - Üsküdar Şb." gibi; faizin/ana paranın aktarılacağı vadesiz hesap satırları hariç
+  for (let i = 0; i < L.length; i++){ if (/aktarila/.test(L[i])) continue;
+    const m = ham[i].match(/\b(\d{3,4})\s*[-–]\s*([A-Za-z]{0,3}\d{5,})\b(?:\s*[-–]\s*(.+))?/) || (/hesap\s*no/.test(L[i]) ? ham[i].match(/()([A-Za-z]{0,3}\d{5,})/) : null);
+    if (m){ v.hesapNo = m[2].toUpperCase(); if (m[3]) v.sube = m[3].trim(); break; } }
+  for (const [re, ad] of MEV_BANKA) if (re.test(L.join(" "))){ v.banka = ad; break; }
+  // tamamla: vade sonu ↔ net faiz
+  if (v.vadeTutar==null && v.ana!=null && v.net!=null) v.vadeTutar = +(v.ana + v.net).toFixed(2);
+  if (v.net==null && v.ana!=null && v.vadeTutar!=null) v.net = +(v.vadeTutar - v.ana).toFixed(2);
+  v.stopaj = mevStopaj(v);
+  return v;
+}
+function mevGun(v){ return v.bas && v.vade ? Math.round((new Date(v.vade) - new Date(v.bas)) / 864e5) : null; }
+function mevStopaj(v){   // stopaj oranı: brüt+stopaj tutarından, yoksa anapara·oran·gün ile net faizden
+  if (v.brut && v.stopajTL!=null) return Math.round(v.stopajTL / v.brut * 200) / 2;
+  const g = mevGun(v); if (v.ana && v.oran && g && v.net!=null){ const brut = v.ana * v.oran/100 * g/365; if (brut > 0) { const s = Math.round((1 - v.net/brut) * 200) / 2; return s >= 0 && s <= 40 ? s : null; } }
+  return null;
+}
+function mevAday(v){   // güncellenecek mevcut hesap: 1) aynı hesap no  2) aynı anapara ya da eski vade sonu = yeni anapara (yenileme)  3) aynı bankada tek hesap
+  const L = S.assets.filter(a => a.type==="mevduat");
+  if (v.hesapNo){ const no = v.hesapNo.toUpperCase(); const a = L.find(a => String(a.hesapNo||"").toUpperCase()===no || String((a.konumNot||"")+" "+(a.hesapNot||"")).toUpperCase().includes(no)); if (a) return {a, neden:"aynı hesap no"}; }
+  if (v.ana){ const yakin = (x, y) => x && Math.abs(x - y) / y < 0.005;
+    const r = L.filter(a => (a.cur||"TRY")===(v.cur||"TRY") && !(v.hesapNo && a.hesapNo && a.hesapNo!==v.hesapNo) && (yakin(+a.qty, v.ana) || yakin(mevduatHesap(a).vadeSonu, v.ana)));
+    if (r.length===1) return {a:r[0], neden: yakin(+r[0].qty, v.ana) ? "aynı anapara" : "eski vade sonu = yeni anapara (yenileme)"}; }
+  if (v.banka){ const bn = mevAscii(v.banka).replace(/\s/g,""); const r = L.filter(a => !(v.hesapNo && a.hesapNo && a.hesapNo!==v.hesapNo) && (() => { const an = mevAscii(a.banka||"").replace(/\s/g,""); return an && (an.includes(bn) || bn.includes(an)); })());
+    if (r.length===1) return {a:r[0], neden:"bankadaki tek hesap"}; }
+  return {a:null, neden:""};
+}
+function mevDogrula(v){
+  const p = [];
+  if (!v.hedef && !String(v.banka||"").trim()) p.push("Yeni hesap için banka adını girin");
+  if (!(v.ana > 0)) p.push("Anapara okunamadı");
+  if (!(v.oran > 0 && v.oran < 200)) p.push("Faiz oranı okunamadı");
+  if (!v.vade) p.push("Vade sonu tarihi okunamadı");
+  if (!v.bas) p.push("Başlangıç tarihi okunamadı");
+  if (v.bas && v.vade && v.vade <= v.bas) p.push("Vade sonu, başlangıçtan önce olamaz");
+  if (v.vadeTutar!=null && v.ana && v.vadeTutar < v.ana) p.push("Vade sonu tutarı anaparadan küçük — kontrol edin");
+  if (!v.hedef && v.hesapNo){ const ayni = S.assets.find(a => a.type==="mevduat" && String(a.hesapNo||"").toUpperCase()===v.hesapNo.toUpperCase()); if (ayni) p.push(`${v.hesapNo} numaralı hesap zaten kayıtlı (${ayni.banka||""}) — “Güncellenecek hesap”tan onu seçin`); }
+  return p;
+}
+function mevKontrolHTML(v){
+  const p = mevDogrula(v);
+  let h = p.length ? p.map(x => `<div class="neg" style="font-size:13px">⚠ ${esc(x)}</div>`).join("") : `<div class="pos" style="font-size:13px;font-weight:600">✓ Değerler tamam, kaydedilebilir</div>`;
+  const g = mevGun(v);
+  if (v.ana && v.oran && g && v.stopaj!=null){ const hes = v.ana * v.oran/100 * g/365 * (1 - v.stopaj/100), ok = v.net!=null && Math.abs(hes - v.net) <= Math.max(1, v.net*0.002);
+    h += `<div class="muted" style="font-size:12px;margin-top:4px">${g} gün · hesaplanan net faiz ${fTL2n.format(hes)}${v.net!=null ? (ok ? ` <span class="pos">✓ bankayla tutuyor</span>` : ` · bankanın: ${fTL2n.format(v.net)}`) : ""}</div>`; }
+  return h;
+}
+async function mevOcrBasla(dosya){
+  mevOcr = {durum:"okunuyor", ilerleme:"Yazı tanıma hazırlanıyor…"}; mevOcrCiz();
+  try {
+    await tesseractYukle();
+    const w = await Tesseract.createWorker("eng");
+    mevOcr.ilerleme = "Hesap bilgileri okunuyor…"; mevOcrCiz();
+    const { data } = await w.recognize(dosya);
+    let v = mevMetinCoz(data.text);
+    if (v.ana==null || v.vade==null || v.oran==null){   // renkli başlıklı ekranlar: siyah-beyaz ikinci geçiş, eksik alanları tamamla
+      try { const v2 = mevMetinCoz((await w.recognize(await besSiyahBeyaz(dosya))).data.text); for (const k in v2) if (v[k]==null && v2[k]!=null) v[k] = v2[k]; v.stopaj ??= mevStopaj(v); } catch(e){}
+    }
+    await w.terminate();
+    const {a, neden} = mevAday(v);
+    v.hedef = a?.id || ""; v.neden = neden;
+    if (a){ v.banka ||= a.banka; v.sahip = a.sahip || ""; v.not = a.hesapNot || a.konumNot || ""; } else { v.sahip = ""; v.not = [v.sube, v.hesapNo].filter(Boolean).join(" · "); }
+    mevOcr = {durum:"hazir", v};
+  } catch(e){ mevOcr = {durum:"hata", hata: e?.message || String(e)}; }
+  mevOcrCiz();
+}
+function mevOku(){
+  const g = n => document.querySelector(`#mevPencere [data-mv="${n}"]`), v = mevOcr.v;
+  v.hedef = g("hedef").value; v.banka = (g("banka").value||"").trim(); v.hesapNo = (g("hesapNo").value||"").trim().toUpperCase() || null; v.sahip = (g("sahip").value||"").trim(); v.not = (g("not").value||"").trim();
+  for (const k of ["ana","oran","stopaj","vadeTutar"]) v[k] = sayi(g(k).value);
+  v.cur = g("cur").value || "TRY"; v.bas = g("bas").value || null; v.vade = g("vade").value || null;
+  if (v.ana && v.vadeTutar) v.net = +(v.vadeTutar - v.ana).toFixed(2);
+}
+function mevOcrCiz(){
+  let w = document.getElementById("mevPencere");
+  if (!mevOcr){ w?.remove(); return; }
+  if (!w){ w = document.createElement("div"); w.id = "mevPencere"; w.className = "gp"; document.body.appendChild(w); }
+  const O = mevOcr; let govde;
+  if (O.durum==="okunuyor") govde = `<p class="muted" style="margin:16px 0">⏳ ${esc(O.ilerleme)}</p><p class="muted" style="font-size:12px">Yazı tanıma telefonunuzda çalışır; görüntü hiçbir yere gönderilmez.</p>`;
+  else if (O.durum==="hata") govde = `<p class="neg">${esc(O.hata)}</p>`;
+  else {
+    const v = O.v, val = x => x==null ? "" : esc(String(x)), L = S.assets.filter(a => a.type==="mevduat");
+    const ad = a => `${a.banka||"Vadeli"}${a.hesapNo ? " · "+a.hesapNo : a.hesapNot ? " · "+a.hesapNot : ""}${a.sahip ? " · 👤 "+a.sahip : ""} · ${fN.format(Math.round(+a.qty||0))} ${a.cur||"TRY"}`;
+    govde = `<p class="muted" style="font-size:12px;margin:0 0 8px">Okunan değerleri kontrol edin. Aynı hesap ikinci kez eklenmez: seçili hesabın üzerine yazılır.</p>
+      <label>Güncellenecek hesap</label><select data-mv="hedef">${L.map(a => `<option value="${esc(a.id)}" ${v.hedef===a.id?"selected":""}>${esc(ad(a))}</option>`).join("")}<option value="" ${!v.hedef?"selected":""}>➕ Yeni hesap olarak ekle</option></select>
+      ${v.hedef && v.neden ? `<div class="muted" style="font-size:12px;margin-top:4px">Eşleşme: ${esc(v.neden)}</div>` : ""}
+      <label>Banka</label><input data-mv="banka" value="${val(v.banka)}" placeholder="ör. Halkbank">
+      <label>Hesap no</label><input data-mv="hesapNo" autocapitalize="characters" value="${val(v.hesapNo)}" placeholder="ekranda yoksa boş kalabilir">
+      <label>Hesap / şube notu</label><input data-mv="not" value="${val(v.not)}" placeholder="ör. Üsküdar şubesi">
+      <label>Hesap sahibi (Ieva'nınsa yazın)</label><input data-mv="sahip" value="${val(v.sahip)}">
+      <label>Anapara</label><div style="display:flex;gap:8px"><input data-mv="ana" inputmode="decimal" value="${val(v.ana)}" style="flex:2"><select data-mv="cur" style="flex:1">${PARA.map(c=>`<option ${v.cur===c?"selected":""}>${c}</option>`).join("")}</select></div>
+      <label>Yıllık faiz oranı (%)</label><input data-mv="oran" inputmode="decimal" value="${val(v.oran)}">
+      <div style="display:flex;gap:8px"><div style="flex:1"><label>Başlangıç</label><input data-mv="bas" type="date" value="${val(v.bas)}"></div><div style="flex:1"><label>Vade sonu</label><input data-mv="vade" type="date" value="${val(v.vade)}"></div></div>
+      <label>Stopaj oranı (%)</label><input data-mv="stopaj" inputmode="decimal" value="${val(v.stopaj)}">
+      <label>Vade sonu tutarı (bankanın verdiği net)</label><input data-mv="vadeTutar" inputmode="decimal" value="${val(v.vadeTutar)}">
+      <div id="mevKontrol" style="margin:10px 0">${mevKontrolHTML(v)}</div>
+      <button class="btn" data-mev="kaydet">${v.hedef ? "Hesabı güncelle" : "Yeni hesap olarak ekle"}</button>`;
+  }
+  w.innerHTML = `<div class="gp-kart" role="dialog" aria-label="Vadeli mevduat ekran görüntüsü"><div class="gp-ust"><b style="flex:1">📸 Vadeli mevduat · ekran görüntüsü</b><button class="iconbtn" data-mev="kapat" aria-label="Kapat">✕</button></div>${govde}</div>`;
+}
+async function mevKaydet(){
+  if (!mevOcr || mevOcr.durum!=="hazir") return;
+  if (document.getElementById("mevPencere")) mevOku();
+  const v = mevOcr.v, p = mevDogrula(v);
+  if (p.length){ mevOcrCiz(); toast(p[0]); return; }
+  const alan = {qty:v.ana, cur:v.cur||"TRY", oran:v.oran, stopaj:v.stopaj, bas:v.bas, vade:v.vade, vadeTutar:v.vadeTutar, ...(v.hesapNo ? {hesapNo:v.hesapNo} : {})};
+  let a = v.hedef ? S.assets.find(x => x.id===v.hedef) : null, G;
+  if (a){
+    G = {t:Date.now(), id:a.id, once: JSON.parse(JSON.stringify(a))};
+    Object.assign(a, alan); if (v.banka) a.banka = v.banka;
+    if (v.sahip) a.sahip = v.sahip; else delete a.sahip;
+    const not = v.hesapNo && !v.not.toUpperCase().includes(v.hesapNo) ? [v.not, v.hesapNo].filter(Boolean).join(" · ") : v.not;
+    a.hesapNot = not; a.konumNot = not;
+  } else {
+    const not = v.hesapNo && !v.not.toUpperCase().includes(v.hesapNo) ? [v.not, v.hesapNo].filter(Boolean).join(" · ") : v.not;
+    a = {id: crypto.randomUUID(), type:"mevduat", banka:v.banka, konum:"banka", konumNot:not, hesapNot:not, ...alan, ...(v.sahip ? {sahip:v.sahip} : {})};
+    S.assets.push(a); G = {t:Date.now(), id:a.id, once:null};
+  }
+  S.mevGeriAl = G;
+  const yeni = !G.once; mevOcr = null; mevOcrCiz(); draft = null; filtre = "mevduat"; tab = "varlik"; render(); window.scrollTo(0,0);
+  await kaydet(); toast(yeni ? "Vadeli hesap eklendi" : "Vadeli hesap güncellendi");
+}
+const mevGeriVar = () => S.mevGeriAl && Date.now() - S.mevGeriAl.t < 14*864e5;
+async function mevGeriAlIslem(){
+  const G = S.mevGeriAl; if (!G || !mevGeriVar()) return;
+  if (!confirm(`${new Date(G.t).toLocaleString("tr-TR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})} tarihli vadeli hesap ${G.once ? "güncellemesi" : "eklemesi"} geri alınsın mı?`)) return;
+  if (G.once){ const i = S.assets.findIndex(x => x.id===G.id); if (i >= 0) S.assets[i] = G.once; else S.assets.push(G.once); }
+  else S.assets = S.assets.filter(x => x.id!==G.id);
+  delete S.mevGeriAl; render(); await kaydet(); toast("Geri alındı");
+}
+function mevDugme(){
+  return `<button class="btn ghost" data-mev="dosya" style="margin:0 0 10px">📸 Ekran görüntüsünden ekle / güncelle</button>${mevGeriVar() ? `<button class="btn ghost" data-mev="geri" style="margin:0 0 10px">↩ Son vadeli hesap işlemini geri al <span class="muted" style="font-size:12px">(${new Date(S.mevGeriAl.t).toLocaleDateString("tr-TR")})</span></button>` : ""}`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-mev]"); if (!b) return; e.stopPropagation(); e.preventDefault();
+  const k = b.dataset.mev;
+  if (k==="dosya"){
+    let i = document.getElementById("mevDosya");
+    if (!i){ i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.id = "mevDosya"; i.style.display = "none"; document.body.appendChild(i);
+      i.addEventListener("change", () => { const f = i.files[0]; i.value = ""; if (f) mevOcrBasla(f); }); }
+    i.click(); return;
+  }
+  if (k==="kapat"){ mevOcr = null; mevOcrCiz(); return; }
+  if (k==="kaydet"){ await mevKaydet(); return; }
+  if (k==="geri") await mevGeriAlIslem();
+}, true);
+["input","change"].forEach(ev => document.addEventListener(ev, e => {
+  if (!mevOcr || mevOcr.durum!=="hazir" || !e.target.closest?.("#mevPencere")) return;
+  const onceH = mevOcr.v.hedef; mevOku();
+  if (e.target.dataset?.mv==="hedef" && onceH!==mevOcr.v.hedef){ const a = S.assets.find(x => x.id===mevOcr.v.hedef); if (a){ mevOcr.v.banka = a.banka || mevOcr.v.banka; mevOcr.v.sahip = a.sahip || ""; mevOcr.v.not = a.hesapNot || a.konumNot || ""; } mevOcr.v.neden = ""; mevOcrCiz(); return; }
+  document.getElementById("mevKontrol").innerHTML = mevKontrolHTML(mevOcr.v);
+}));
 /* ============ Gayrimenkul (tapu kaydı, hisse, değer, not, fotoğraf, rapor bağlantısı, konum) ============ */
 const gmOran = a => { const p = sayi(a.hPay), d = sayi(a.hPayda); return p>0 && d>0 ? p/d : 1; };   // hisse oranı; girilmemişse tam mülkiyet
 const gmDeger = a => { const d = sayi(a.deger); return d==null || d<0 ? null : d*gmOran(a); };        // sizin payınıza düşen değer
@@ -3057,7 +3242,7 @@ function varliklar(){
     const besDugme = k==="bes" && l.some(a=>a.hesap) ? `<button class="btn ghost" data-besocr="1" style="margin:0 0 10px">📸 Ekran görüntüsünden güncelle</button>${S.besGeriAl && Date.now()-S.besGeriAl.t < 14*864e5 ? `<button class="btn ghost" data-bocr="geri" style="margin:0 0 10px">↩ Son BES güncellemesini geri al <span class="muted" style="font-size:12px">(${new Date(S.besGeriAl.t).toLocaleDateString("tr-TR")})</span></button>` : ""}` : "";
     const ks = KURUM_TIPLER.includes(k) ? kurumListe(k, l) : l, gT = KURUM_TIPLER.includes(k) || k==="bes" ? gunlukTop(ks) : null;
     const bugunSatir = gT==null ? "" : `<div class="muted" style="font-size:13px;margin:-4px 2px 8px">Bugün: <b class="${gT>=0?"pos":"neg"}">${gizli?"••••":(gT>=0?"+":"−")+para(Math.abs(gT))}</b>${(()=>{ const v = toplam(ks).v; return v && !gizli ? ` <span class="${gT>=0?"pos":"neg"}">(${yuzde(gT/(v-gT)*100,2)})</span>` : ""; })()}</div>`;
-    return `<h2>${TYPES[k].ad} · ${para(toplam(l).v)}${usdT?` · ${para(usdT, fUSD)}`:""}</h2>${bugunSatir}${besDugme}${k==="fon" ? dekontDugme() : ""}${KURUM_TIPLER.includes(k) ? kurumOzet(k, l) : ""}${filtre===k && KURUM_TIPLER.includes(k) ? isiAlan(k, l, ks) : ""}<div class="card">${siraliListe(grupla(ks)).map(gSatir).join("")}</div>${k==="bist"?bistOzet(ks):""}`;
+    return `<h2>${TYPES[k].ad} · ${para(toplam(l).v)}${usdT?` · ${para(usdT, fUSD)}`:""}</h2>${bugunSatir}${besDugme}${k==="fon" ? dekontDugme() : ""}${k==="mevduat" ? mevDugme() : ""}${KURUM_TIPLER.includes(k) ? kurumOzet(k, l) : ""}${filtre===k && KURUM_TIPLER.includes(k) ? isiAlan(k, l, ks) : ""}<div class="card">${siraliListe(grupla(ks)).map(gSatir).join("")}</div>${k==="bist"?bistOzet(ks):""}`;
   }).join("");
 }
 /* BIST endeks üyeliği — Ekim–Aralık 2026 dönemi (her çeyrek güncellenir) */
@@ -3237,7 +3422,8 @@ function form(){
     <button class="btn ghost" data-act="iceYapistir" style="margin:0">Panodan yapıştır ve ekle</button>
     <div id="iceElle" style="display:none;margin-top:8px"><input id="iceMetin" placeholder="https://bahadirka.github.io/birikimlerim/#ice=…" autocapitalize="off" autocorrect="off"><button class="btn" data-act="iceElleEkle">Ekle</button></div></div>`;
   const dekontKart = a.id ? "" : `<div class="card"><b>📄 Dekontan ekle</b><p class="muted" style="margin:4px 0 8px;font-size:13px">TEB fon alım veya satım dekontunun ekran görüntüsünü seçin; okunan değerleri kontrol edip kaydedersiniz.</p>${dekontDugme()}</div>`;
-  return `${dekontKart}${yapistir}<div class="card"><form id="f" autocomplete="off">
+  const mevKart = a.id ? "" : `<div class="card"><b>📸 Vadeli mevduat · ekran görüntüsü</b><p class="muted" style="margin:4px 0 8px;font-size:13px">Bankanın vadeli hesap detay ekranını seçin. Aynı hesap numarası (veya yenilenen hesap) zaten kayıtlıysa yeni kayıt açılmaz, o hesap güncellenir.</p>${mevDugme()}</div>`;
+  return `${a.type==="mevduat" ? mevKart+dekontKart : dekontKart+mevKart}${yapistir}<div class="card"><form id="f" autocomplete="off">
     <label>Tür</label>${sel("type",Object.fromEntries(Object.entries(TYPES).map(([k,t])=>[k,t.ad])),a.type)}
     ${ozel}
     ${ba?"":`<label>Nerede duruyor?</label>${sel("konum",KONUM,a.konum)}
