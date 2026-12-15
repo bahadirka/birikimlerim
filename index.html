@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 88; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 89; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:89, t:"2026-12-15", n:["Vadeli mevduat bağlantısı: hesap notu farklı olsa da aynı banka ve aynı sahipteki tek mevduatı yeniler (vade yenilemede çift kayıt oluşmaz)"]},
   {s:88, t:"2026-12-14", n:["BES ekran okuma: AgeSA kartlarındaki yeşil \"Katılımcı\" etiketi tutarın rakamlarını bozuyordu (E955416 3.634.547,67 yerine 2.624.547,67 okunuyordu). Görüntü artık siyah-beyaza çevrilip okunuyor; toplam orijinal görüntüden alınıyor","İki okuma farklı tutar verirse sözleşmenin yanında \"kontrol edin\" uyarısı çıkar"]},
   {s:87, t:"2026-12-14", n:["BES ekran okuma: 1.000 TL altındaki tutarlar, \"TL/₺\" işareti okunamayan tutarlar ve uzun kartlar artık okunur (E955416 gibi sözleşmeler)","BES: yazı tanıma sözleşme numarasındaki rakamları harf okuduysa (5→S, 1→l…) düzeltilir; kayıtlı sözleşmeyle eşleşir","BES: yine de tutarı okunamayan sözleşmenin tutarı aynı pencerede elle yazılıp güncellenebilir"]},
   {s:86, t:"2026-12-08", n:["Vadeli mevduat: vade sonu tutarı anaparadan küçük girildiyse uyarı çıkar; eksi değerler \"+-\" yerine doğru işaretle gösterilir"]},
@@ -1299,7 +1300,12 @@ function iceAktarKontrol(){
       if (tip==="mevduat"){   // vadeli mevduat: hesap notu (hesap no) + sahip ile eşleşir
         const m = {type:"mevduat", banka:x.b||"", qty:x.q, cur:x.cur||"TRY", oran:x.fo ?? null, stopaj:x.st ?? null, bas:x.bs||"", vade:x.vd||"", vadeTutar:x.vt ?? null,
           konum:"banka", konumNot:x.y||"", hesapNot:x.y||"", ...(x.sh?{sahip:x.sh}:{})};
-        const var_ = S.assets.find(a => a.type==="mevduat" && (a.konumNot||"")===(x.y||"") && (a.sahip||"")===(x.sh||""));
+        let var_ = S.assets.find(a => a.type==="mevduat" && (a.konumNot||"")===(x.y||"") && (a.sahip||"")===(x.sh||""));
+        if (!var_ && x.b){   // hesap notu farklı yazılmışsa: aynı banka + aynı sahip + aynı para birimiyle tek kayıt varsa onu yenile (vade yenileme)
+          const bn = kNorm(x.b).replace(/\s/g,""), aday = S.assets.filter(a => a.type==="mevduat" && (a.sahip||"")===(x.sh||"") && (a.cur||"TRY")===(x.cur||"TRY")
+            && (() => { const an = kNorm(a.banka||a.konumNot||"").replace(/\s/g,""); return an && (an.includes(bn) || bn.includes(an)); })());
+          if (aday.length===1) var_ = aday[0];
+        }
         if (var_){ Object.assign(var_, m); guncel++; } else { S.assets.push({id:crypto.randomUUID(), ...m}); yeni++; }
         continue;
       }
