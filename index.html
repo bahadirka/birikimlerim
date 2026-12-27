@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 100; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 101; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:101, t:"2026-12-27", n:["Kripto değeri dolar fiyatından hesaplanır; dolar karşılığı ile TL değeri tutarlı olur"]},
   {s:100, t:"2026-12-27", n:["Ekle sekmesi açıkken de fiyatlar (kripto dahil) güncellenir; yazılan değerler korunur"]},
   {s:99, t:"2026-12-27", n:["Toplu işlem ekle: satır satır yapıştırılan fon alış/satışları tek seferde kaydedilir (TEB)"]},
   {s:98, t:"2026-12-27", n:["Düzenleme formu açıkken 60 sn'lik fiyat yenilemesi girilen değerleri silmez"]},
@@ -563,7 +564,7 @@ function yenileRender(){
 const bankaFiyatli = a => a.type==="fon" && !a.hesap && /yap[ıi]\s*kredi/i.test(kurumAd(a)) && sayi(a.manualPrice)>0;   // Yapı Kredi fonları USD'dir; para birimi alanı ne olursa olsun elle girilen fiyat USD sayılır
 function birimTL(a){
   switch(a.type){
-    case "kripto": return prices.crypto[cgId(a.symbol)]?.try ?? null;
+    case "kripto": { const c = prices.crypto[cgId(a.symbol)]; if (c?.usd!=null && prices.fx?.USD) return c.usd * prices.fx.USD; return c?.try ?? null; }
     case "altin": return prices.gold[a.unit||"gram24"] ?? null;
     case "gumus": return prices.silver.gram ?? null;
     case "nakit": case "vadesiz": case "alacak": case "borc": return (a.cur||"TRY")==="TRY" ? 1 : (prices.fx[a.cur] ?? null);
