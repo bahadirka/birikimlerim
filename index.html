@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 92; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 93; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:93, t:"2026-12-27", n:["Yapı Kredi dekontu: fon kodu \"YNKOY/YJY\" biçiminde okunursa ilk kod (YNKOY) kullanılır","Satış, aynı kodlu fonun USD'li kayıtlarını bulur; para birimi farklıysa diğer kayıtlardan düşer","Fon kaydı bulunamazsa açık bir uyarı çıkar"]},
   {s:92, t:"2026-12-27", n:["Dekontan ekle: Yapı Kredi fon hareketi ekranının ekran görüntüsü de okunur (fon, satış/alış, tarih, birim fiyat, pay, USD tutar)","Yapı Kredi satışı USD'li fon paylarından düşer; nakit bakiyesine dokunulmaz","Kayıt öncesi kontrol ve ↩ geri al özelliği TEB ile aynı çalışır"]},
   {s:91, t:"2026-12-15", n:["Vadeli mevduat: ekran görüntüsünden ekle / güncelle — anapara, faiz, tarihler, stopaj, vade sonu tutarı ve hesap no okunur; aynı hesap no, yenilenen hesap (eski vade sonu = yeni anapara) veya bankadaki tek hesap bulunursa yeni kayıt açılmaz, o hesap güncellenir","Son vadeli hesap işlemi 14 gün içinde geri alınabilir"]},
   {s:90, t:"2026-12-15", n:["Yeni kategori: Vadesiz Mevduat — banka, hesap/şube notu, hesap sahibi, bakiye ve para birimi (TRY, USD, EUR, GBP); döviz hesapları güncel kurla değerlenir"]},
@@ -2185,7 +2186,7 @@ function dekontCoz(metin){
 const ykPay = s => { if (s==null) return null; const n = parseFloat(String(s).replace(/\./g,"").replace(",",".")); return isNaN(n) ? null : n; };
 function ykCoz(t){
   const bul = re => { const m = t.match(re); return m ? m[1] : null; };
-  const kod = bul(/\(\s*([A-Z0-9]{2,8})\s*\/\s*[A-Z0-9]{2,8}\s*\)/);
+  const kod = bul(/\(\s*([A-Z][A-Z0-9]{2,7})\s*\/\s*[A-Z0-9]{2,8}\s*\)/) || bul(/\b([A-Z][A-Z0-9]{2,7})\s*\/\s*[A-Z0-9]{2,8}\b/);
   const yon = /Sat[^\n]{0,3}?\(\s*Fon/i.test(t) ? "satis" : /Al[^\n]{0,3}?\(\s*Fon/i.test(t) ? "alis" : null;
   const para = (bul(/[İI]şlem\s*Tutar[ıi][^\n]*?(USD|EUR|TL)/i) || "USD").toUpperCase();
   return {
@@ -2199,11 +2200,13 @@ function ykCoz(t){
   };
 }
 /* Dekont için lotlar: TEB dekontlarında TEB lotları, Yapı Kredi'de USD'li ve TEB dışı lotlar */
-const dekontLotlar = v => S.assets.filter(a => a.type==="fon" && !a.hesap && String(a.symbol||"").toUpperCase()===v.kod
-  && (v.banka==="YK"
-      ? !/\bTEB\b/i.test(a.konumNot||"") && ((a.fiyatCur||"TRY")==="USD" || (a.costCur||"TRY")==="USD")
-      : /\bTEB\b/i.test(a.konumNot||"")))
-  .sort((x,y) => String(x.date||"").localeCompare(String(y.date||"")));
+const dekontLotlar = v => {
+  const sembolUyar = a => v.banka==="YK" ? String(a.symbol||"").toUpperCase().split(/[\/\s]+/).includes(v.kod) : String(a.symbol||"").toUpperCase()===v.kod;
+  const ana = S.assets.filter(a => a.type==="fon" && !a.hesap && sembolUyar(a)
+    && (v.banka==="YK" ? !/\bTEB\b/i.test(a.konumNot||"") : /\bTEB\b/i.test(a.konumNot||"")));
+  const usd = ana.filter(a => (a.fiyatCur||"TRY")==="USD" || (a.costCur||"TRY")==="USD");
+  return (v.banka==="YK" && usd.length ? usd : ana).sort((x,y) => String(x.date||"").localeCompare(String(y.date||"")));
+};
 const dekontAyni = (d, k) => d.no===k.no && d.valor===k.valor && (k.kod===undefined || (d.kod===k.kod && d.adet===k.adet && d.birim===k.birim));
 const nakitHedef = () => S.assets.filter(a => a.type==="nakit" && (a.cur||"TRY")==="TRY").sort((x,y) => (+y.qty||0) - (+x.qty||0))[0] || null;
 /* Kaydetmeden önce kontrol: eksik, tutmayan, tekrar eden ya da yetersiz bakiye varsa sorun listesi döner */
@@ -2221,9 +2224,10 @@ function dekontDogrula(v){
   const hesap = v.adet * v.birim;
   if (Math.abs(hesap - v.toplam) > Math.max(1, v.adet * 1e-6)) p.push(`Adet × birim fiyat (${fN2.format(hesap)}) toplamla (${fN2.format(v.toplam)}) tutmuyor`);
   if ((S.dekontlar||[]).some(d => (d.banka||"TEB")===v.banka && dekontAyni(d, {no:v.no, valor:v.valor, kod:v.kod, adet:v.adet, birim:v.birim}))) p.push("Bu dekont daha önce eklenmiş");
-  const pay = dekontLotlar(v).reduce((x,a) => x + (+a.qty||0), 0);
+  const lotlar = dekontLotlar(v), pay = lotlar.reduce((x,a) => x + (+a.qty||0), 0);
   const banka = v.banka==="YK" ? "Yapı Kredi" : "TEB";
-  if (v.yon==="satis" && pay < v.adet - 1e-6) p.push(`${banka}'de ${v.kod} için yeterli pay yok (${fN.format(pay)} var)`);
+  if (v.yon==="satis" && !lotlar.length) p.push(`${banka}'de ${v.kod} kodlu fon kaydı bulunamadı; uygulamadaki fon kodunu kontrol edin`);
+  else if (v.yon==="satis" && pay < v.adet - 1e-6) p.push(`${banka}'de ${v.kod} için yeterli pay yok (${fN.format(pay)} var)`);
   if (v.nakit){ const n = nakitHedef(); if (!n) p.push("TL nakit kaydı yok; nakit seçeneğini kapatın");
     else if (v.yon==="alis" && (+n.qty||0) < v.toplam - 1e-6) p.push(`TL nakit yetersiz (${fTL2n.format(+n.qty||0)} var)`); }
   return p;
@@ -2240,7 +2244,7 @@ function dekontKontrolHTML(v){
 }
 function dekontOku(){   // formdaki değerleri duruma yaz
   const g = n => document.querySelector(`#dekontPencere [data-dk="${n}"]`); const v = dekontOcr.v;
-  v.yon = g("yon").value || null; v.kod = (g("kod").value||"").trim().toUpperCase() || null;
+  v.yon = g("yon").value || null; v.kod = (g("kod").value||"").trim().toUpperCase().split("/")[0].trim() || null;
   v.adet = sayi(g("adet").value); v.birim = sayi(g("birim").value); v.toplam = sayi(g("toplam").value);
   v.valor = g("valor").value || null; v.no = (g("no")?.value||"").trim() || v.no || null; v.nakit = !!g("nakit")?.checked && v.banka==="TEB";
 }
