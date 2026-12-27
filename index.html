@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 95; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 96; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:96, t:"2026-12-27", n:["Düzenleme formu açıkken fiyat yenilemesi (60 sn'de bir) formu sıfırlamaz; yazdığınız alış maliyeti ve diğer değerler silinmez"]},
   {s:95, t:"2026-12-27", n:["Yapı Kredi fonlarında elle girilen birim fiyat para birimi ne seçilmiş olursa olsun USD kabul edilir (TEFAS fiyatı kullanılmaz)"]},
   {s:94, t:"2026-12-27", n:["Yapı Kredi USD fonlarının değeri bankanın birim fiyatıyla hesaplanır (TEFAS fiyatı yerine); fon kaydındaki elle girilen USD fiyat kullanılır","Yapı Kredi satışında fonun birim fiyatı, dekonttaki fiyata güncellenir (geri al ile eski haline döner)"]},
   {s:93, t:"2026-12-27", n:["Yapı Kredi dekontu: fon kodu \"YNKOY/YJY\" biçiminde okunursa ilk kod (YNKOY) kullanılır","Satış, aynı kodlu fonun USD'li kayıtlarını bulur; para birimi farklıysa diğer kayıtlardan düşer","Fon kaydı bulunamazsa açık bir uyarı çıkar"]},
@@ -542,7 +543,7 @@ async function fiyatlariAl(){
     ok = true;
   } catch(e) {}
   if (ok) { prices.updated = new Date(); anlikHesapla(); gunlukKayit(); sanalKontrol(); }
-  if (screen==="app") render();
+  if (screen==="app" && tab!=="ekle") render();   // form açıkken yeniden çizmek, girilmekte olan değerleri siler
 }
 
 /* Yapı Kredi USD fonları: fiyat olarak bankanın USD birim fiyatı (manuel fiyat) kullanılır, TEFAS fiyatı kullanılmaz */
