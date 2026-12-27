@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 98; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 99; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:99, t:"2026-12-27", n:["Toplu işlem ekle: satır satır yapıştırılan fon alış/satışları tek seferde kaydedilir (TEB)"]},
   {s:98, t:"2026-12-27", n:["Düzenleme formu açıkken 60 sn'lik fiyat yenilemesi girilen değerleri silmez"]},
   {s:97, t:"2026-12-27", n:["Alış maliyeti: kayıtlı değer düzenleme formunda seçili moda göre gelir (Toplam / Pay başı)"]},
   {s:96, t:"2026-12-27", n:["Alış maliyeti: \"Toplam ödediğim\" ve \"Pay başı fiyat\" artık ayrı kutularda; birini doldurmak diğerini değiştirmez"]},
@@ -2290,11 +2291,8 @@ function dekontOcrCiz(){
   }
   w.innerHTML = `<div class="gp-kart" role="dialog" aria-label="Dekontan ekle"><div class="gp-ust"><b style="flex:1">📄 Dekontan ekle</b><button class="iconbtn" data-dekont="kapat" aria-label="Kapat">✕</button></div>${govde}</div>`;
 }
-async function dekontKaydet(){
-  if (!dekontOcr || dekontOcr.durum!=="hazir") return;
-  if (document.getElementById("dekontPencere")) dekontOku();
-  const v = dekontOcr.v, p = dekontDogrula(v);
-  if (p.length){ dekontOcrCiz(); toast(p[0]); return; }
+/* Dekontu uygular: fon kaydı ekler/azaltır, dekont listesine yazar; geri alma bilgisini döndürür */
+function dekontUygula(v){
   const G = {t: Date.now(), ekle:null, azalt:[], silinen:[], nakit:null, kayit:{no:v.no, valor:v.valor, kod:v.kod, adet:v.adet, birim:v.birim}};
   if (v.yon==="alis"){
     const yk = v.banka==="YK", cur = yk ? v.para : "TRY";
@@ -2313,6 +2311,37 @@ async function dekontKaydet(){
   }
   if (v.nakit){ const n = nakitHedef(); G.nakit = {id:n.id, qty:n.qty}; n.qty = (+n.qty||0) + (v.yon==="satis" ? v.toplam : -v.toplam); }
   S.dekontlar = [...(S.dekontlar||[]), {no:v.no, valor:v.valor, yon:v.yon, kod:v.kod, adet:v.adet, birim:v.birim, toplam:v.toplam, banka:v.banka}];
+  return G;
+}
+/* Toplu ekleme: satır biçimi  tarih;ALIŞ|SATIŞ;KOD;pay;birim fiyat;tutar  (örn. 07/12/2026;SATIŞ;TKM;2092;0,238950;499,88) */
+function topluSatirCoz(s){
+  const q = s.split(";").map(x => x.trim());
+  if (q.length < 6) return null;
+  const [tar, yonT, kod, adetT, birimT, toplamT] = q;
+  const yon = /^sat/i.test(yonT) ? "satis" : /^al/i.test(yonT) ? "alis" : null;
+  const valor = dekontTarih(tar);
+  const adet = Number(String(adetT).replace(/\./g,"").replace(",","."));
+  return {banka:"TEB", yon, kod:(kod||"").toUpperCase(), adet, birim:trSayi(birimT), toplam:trSayi(toplamT), valor,
+          no:`TOPLU-${valor}-${kod}-${adetT}-${toplamT}`, nakit:false};
+}
+function topluIslemEkle(metin){
+  const satirlar = metin.split(/\r?\n/).map(x => x.trim()).filter(x => x && !x.startsWith("#"));
+  let ok = 0; const hatalar = [];
+  satirlar.forEach((s, i) => {
+    const v = topluSatirCoz(s);
+    if (!v){ hatalar.push(`${i+1}. satır biçimi hatalı`); return; }
+    const p = dekontDogrula(v);
+    if (p.length){ hatalar.push(`${i+1}. satır: ${p[0]}`); return; }
+    dekontUygula(v); ok++;
+  });
+  return {ok, hatalar};
+}
+async function dekontKaydet(){
+  if (!dekontOcr || dekontOcr.durum!=="hazir") return;
+  if (document.getElementById("dekontPencere")) dekontOku();
+  const v = dekontOcr.v, p = dekontDogrula(v);
+  if (p.length){ dekontOcrCiz(); toast(p[0]); return; }
+  const G = dekontUygula(v);
   S.dekontGeriAl = G;
   dekontOcr = null; dekontOcrCiz(); draft = null; filtre = "fon"; tab = "varlik"; render(); window.scrollTo(0,0);
   await kaydet();
@@ -2330,7 +2359,7 @@ async function dekontGeriAlIslem(){
   delete S.dekontGeriAl; render(); await kaydet(); toast("Dekont eklemesi geri alındı");
 }
 function dekontDugme(){
-  return `<button class="btn ghost" data-dekont="dosya" style="margin:0 0 10px">📄 Dekontan ekle (TEB / Yapı Kredi)</button>${dekontGeriVar() ? `<button class="btn ghost" data-dekont="geri" style="margin:0 0 10px">↩ Son dekont eklemesini geri al <span class="muted" style="font-size:12px">(${new Date(S.dekontGeriAl.t).toLocaleDateString("tr-TR")})</span></button>` : ""}`;
+  return `<button class="btn ghost" data-dekont="dosya" style="margin:0 0 10px">📄 Dekontan ekle (TEB / Yapı Kredi)</button><details style="margin:0 0 10px"><summary class="muted" style="font-size:13px">Toplu işlem ekle (satır satır)</summary><textarea id="topluMetin" rows="6" style="width:100%;font-size:13px" placeholder="07/12/2026;SATIŞ;TKM;2092;0,238950;499,88"></textarea><button class="btn ghost" data-dekont="toplu" style="margin:6px 0 0">Satırları ekle</button></details>${dekontGeriVar() ? `<button class="btn ghost" data-dekont="geri" style="margin:0 0 10px">↩ Son dekont eklemesini geri al <span class="muted" style="font-size:12px">(${new Date(S.dekontGeriAl.t).toLocaleDateString("tr-TR")})</span></button>` : ""}`;
 }
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-dekont]"); if (!b) return; e.stopPropagation(); e.preventDefault();
@@ -2340,6 +2369,14 @@ document.addEventListener("click", async e => {
     if (!i){ i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.id = "dekontDosya"; i.style.display = "none"; document.body.appendChild(i);
       i.addEventListener("change", () => { const f = i.files[0]; i.value = ""; if (f) dekontOcrBasla(f); }); }
     i.click(); return;
+  }
+  if (k==="toplu"){
+    const t = document.getElementById("topluMetin"); const r = topluIslemEkle(t?.value || "");
+    if (!r.ok && !r.hatalar.length){ toast("Eklenecek satır yok"); return; }
+    if (r.ok){ if (t) t.value = ""; draft = null; render(); await kaydet(); }
+    toast(`${r.ok} işlem eklendi${r.hatalar.length ? ", " + r.hatalar.length + " satır atlandı" : ""}`);
+    if (r.hatalar.length) alert(r.hatalar.join("\n"));
+    return;
   }
   if (k==="kapat"){ dekontOcr = null; dekontOcrCiz(); return; }
   if (k==="kaydet"){ await dekontKaydet(); return; }
