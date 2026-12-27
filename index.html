@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 94; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 95; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:95, t:"2026-12-27", n:["Yapı Kredi fonlarında elle girilen birim fiyat para birimi ne seçilmiş olursa olsun USD kabul edilir (TEFAS fiyatı kullanılmaz)"]},
   {s:94, t:"2026-12-27", n:["Yapı Kredi USD fonlarının değeri bankanın birim fiyatıyla hesaplanır (TEFAS fiyatı yerine); fon kaydındaki elle girilen USD fiyat kullanılır","Yapı Kredi satışında fonun birim fiyatı, dekonttaki fiyata güncellenir (geri al ile eski haline döner)"]},
   {s:93, t:"2026-12-27", n:["Yapı Kredi dekontu: fon kodu \"YNKOY/YJY\" biçiminde okunursa ilk kod (YNKOY) kullanılır","Satış, aynı kodlu fonun USD'li kayıtlarını bulur; para birimi farklıysa diğer kayıtlardan düşer","Fon kaydı bulunamazsa açık bir uyarı çıkar"]},
   {s:92, t:"2026-12-27", n:["Dekontan ekle: Yapı Kredi fon hareketi ekranının ekran görüntüsü de okunur (fon, satış/alış, tarih, birim fiyat, pay, USD tutar)","Yapı Kredi satışı USD'li fon paylarından düşer; nakit bakiyesine dokunulmaz","Kayıt öncesi kontrol ve ↩ geri al özelliği TEB ile aynı çalışır"]},
@@ -545,7 +546,7 @@ async function fiyatlariAl(){
 }
 
 /* Yapı Kredi USD fonları: fiyat olarak bankanın USD birim fiyatı (manuel fiyat) kullanılır, TEFAS fiyatı kullanılmaz */
-const bankaFiyatli = a => a.type==="fon" && !a.hesap && /yap[ıi]\s*kredi/i.test(kurumAd(a)) && (a.fiyatCur||"TRY")==="USD" && sayi(a.manualPrice)>0;
+const bankaFiyatli = a => a.type==="fon" && !a.hesap && /yap[ıi]\s*kredi/i.test(kurumAd(a)) && sayi(a.manualPrice)>0;   // Yapı Kredi fonları USD'dir; para birimi alanı ne olursa olsun elle girilen fiyat USD sayılır
 function birimTL(a){
   switch(a.type){
     case "kripto": return prices.crypto[cgId(a.symbol)]?.try ?? null;
