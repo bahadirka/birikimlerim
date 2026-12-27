@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 93; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 94; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:94, t:"2026-12-27", n:["Yapı Kredi USD fonlarının değeri bankanın birim fiyatıyla hesaplanır (TEFAS fiyatı yerine); fon kaydındaki elle girilen USD fiyat kullanılır","Yapı Kredi satışında fonun birim fiyatı, dekonttaki fiyata güncellenir (geri al ile eski haline döner)"]},
   {s:93, t:"2026-12-27", n:["Yapı Kredi dekontu: fon kodu \"YNKOY/YJY\" biçiminde okunursa ilk kod (YNKOY) kullanılır","Satış, aynı kodlu fonun USD'li kayıtlarını bulur; para birimi farklıysa diğer kayıtlardan düşer","Fon kaydı bulunamazsa açık bir uyarı çıkar"]},
   {s:92, t:"2026-12-27", n:["Dekontan ekle: Yapı Kredi fon hareketi ekranının ekran görüntüsü de okunur (fon, satış/alış, tarih, birim fiyat, pay, USD tutar)","Yapı Kredi satışı USD'li fon paylarından düşer; nakit bakiyesine dokunulmaz","Kayıt öncesi kontrol ve ↩ geri al özelliği TEB ile aynı çalışır"]},
   {s:91, t:"2026-12-15", n:["Vadeli mevduat: ekran görüntüsünden ekle / güncelle — anapara, faiz, tarihler, stopaj, vade sonu tutarı ve hesap no okunur; aynı hesap no, yenilenen hesap (eski vade sonu = yeni anapara) veya bankadaki tek hesap bulunursa yeni kayıt açılmaz, o hesap güncellenir","Son vadeli hesap işlemi 14 gün içinde geri alınabilir"]},
@@ -543,6 +544,8 @@ async function fiyatlariAl(){
   if (screen==="app") render();
 }
 
+/* Yapı Kredi USD fonları: fiyat olarak bankanın USD birim fiyatı (manuel fiyat) kullanılır, TEFAS fiyatı kullanılmaz */
+const bankaFiyatli = a => a.type==="fon" && !a.hesap && /yap[ıi]\s*kredi/i.test(kurumAd(a)) && (a.fiyatCur||"TRY")==="USD" && sayi(a.manualPrice)>0;
 function birimTL(a){
   switch(a.type){
     case "kripto": return prices.crypto[cgId(a.symbol)]?.try ?? null;
@@ -550,7 +553,7 @@ function birimTL(a){
     case "gumus": return prices.silver.gram ?? null;
     case "nakit": case "vadesiz": case "alacak": case "borc": return (a.cur||"TRY")==="TRY" ? 1 : (prices.fx[a.cur] ?? null);
     case "bist": { const c=canliFiyat(a); return c ? c.p : sayi(a.manualPrice); }
-    case "fon": case "bes": { if (a.hesap) return besDeger(a).deger; const c=canliFiyat(a); if (c) return c.p; const p=sayi(a.manualPrice), k=kurTL(a.fiyatCur); return (p!=null && k!=null) ? p*k : null; }
+    case "fon": case "bes": { if (a.hesap) return besDeger(a).deger; if (bankaFiyatli(a)) return sayi(a.manualPrice) * (prices.fx.USD ?? null) || null; const c=canliFiyat(a); if (c) return c.p; const p=sayi(a.manualPrice), k=kurTL(a.fiyatCur); return (p!=null && k!=null) ? p*k : null; }
     case "abd": { const c=canliFiyat(a), p = c ? c.p : sayi(a.manualPrice); return (p!=null && prices.fx.USD) ? p*prices.fx.USD : null; }
   }
   return null;
@@ -2300,7 +2303,7 @@ async function dekontKaydet(){
       if (kalan <= 1e-9) break;
       const q = +a.qty || 0, al = Math.min(q, kalan), yq = q - al;
       if (yq <= 1e-9){ G.silinen.push(JSON.parse(JSON.stringify(a))); S.assets = S.assets.filter(x => x.id!==a.id); }
-      else { G.azalt.push({id:a.id, qty:a.qty, cost:a.cost}); if ((a.costTip||"toplam")==="toplam" && sayi(a.cost)!=null) a.cost = sayi(a.cost) * yq / q; a.qty = yq; }
+      else { G.azalt.push({id:a.id, qty:a.qty, cost:a.cost, manualPrice:a.manualPrice, priceDate:a.priceDate}); if ((a.costTip||"toplam")==="toplam" && sayi(a.cost)!=null) a.cost = sayi(a.cost) * yq / q; a.qty = yq; if (v.banka==="YK"){ a.manualPrice = v.birim; a.priceDate = v.valor; } }
       kalan -= al;
     }
   }
@@ -2315,7 +2318,7 @@ async function dekontGeriAlIslem(){
   const G = S.dekontGeriAl; if (!G || !dekontGeriVar()) return;
   if (!confirm(`${new Date(G.t).toLocaleString("tr-TR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})} tarihli dekont eklemesi geri alınsın mı?`)) return;
   if (G.ekle) S.assets = S.assets.filter(a => a.id!==G.ekle);
-  for (const k of G.azalt){ const a = S.assets.find(x => x.id===k.id); if (a){ a.qty = k.qty; a.cost = k.cost; } }
+  for (const k of G.azalt){ const a = S.assets.find(x => x.id===k.id); if (a){ a.qty = k.qty; a.cost = k.cost; if ("manualPrice" in k){ a.manualPrice = k.manualPrice; a.priceDate = k.priceDate; } } }
   for (const s of G.silinen){ if (!S.assets.some(x => x.id===s.id)) S.assets.push(s); }
   if (G.nakit){ const n = S.assets.find(x => x.id===G.nakit.id); if (n) n.qty = G.nakit.qty; }
   const i = (S.dekontlar||[]).map(d => dekontAyni(d, G.kayit)).lastIndexOf(true);
