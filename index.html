@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 97; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 98; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:98, t:"2026-12-27", n:["Düzenleme formu açıkken 60 sn'lik fiyat yenilemesi girilen değerleri silmez"]},
   {s:97, t:"2026-12-27", n:["Alış maliyeti: kayıtlı değer düzenleme formunda seçili moda göre gelir (Toplam / Pay başı)"]},
   {s:96, t:"2026-12-27", n:["Alış maliyeti: \"Toplam ödediğim\" ve \"Pay başı fiyat\" artık ayrı kutularda; birini doldurmak diğerini değiştirmez"]},
   {s:95, t:"2026-12-27", n:["Yapı Kredi fonlarında elle girilen birim fiyat para birimi ne seçilmiş olursa olsun USD kabul edilir (TEFAS fiyatı kullanılmaz)"]},
@@ -544,7 +545,7 @@ async function fiyatlariAl(){
     ok = true;
   } catch(e) {}
   if (ok) { prices.updated = new Date(); anlikHesapla(); gunlukKayit(); sanalKontrol(); }
-  if (screen==="app") render();
+  if (screen==="app" && tab!=="ekle") render(); // açık form (ekle/düzenle) yenilemede silinmesin
 }
 
 /* Yapı Kredi USD fonları: fiyat olarak bankanın USD birim fiyatı (manuel fiyat) kullanılır, TEFAS fiyatı kullanılmaz */
