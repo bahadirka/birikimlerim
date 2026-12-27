@@ -3422,6 +3422,9 @@ function form(){
   const a = draft || (draft = {type:"altin", unit:"gram24", konum:"kasa", cur:"TRY"});
   const v = k => esc(a[k] ?? "");
   const sel = (n, opts, cur) => `<select name="${n}">${Object.entries(opts).map(([k,l])=>`<option value="${k}" ${k===cur?"selected":""}>${l}</option>`).join("")}</select>`;
+  /* Alış maliyeti kutuları: yalnızca seçili moda ait kayıtlı değer gösterilir */
+  const costTop = (a.costBirim===undefined && a.costTip==="birim") ? "" : v("cost");
+  const costBirimV = a.costBirim!==undefined ? v("costBirim") : (a.costTip==="birim" ? v("cost") : "");
   let ozel = "";
   switch(a.type){
     case "altin": ozel = `<label>Cins</label>${sel("unit",ALTIN,a.unit)}<label>Miktar (adet veya gram)</label><input name="qty" inputmode="decimal" value="${v("qty")}">`; break;
@@ -3469,8 +3472,8 @@ function form(){
     <label>Hesap sahibi (isteğe bağlı — ör. Ieva Kargılı)</label><input name="sahip" value="${v("sahip")}">
     <label>Alış maliyeti (isteğe bağlı — kâr/zarar hesabı için)</label>
     <div class="seg" style="display:flex;margin-bottom:6px">${[["toplam","Toplam ödediğim"],["birim",["fon","bes"].includes(a.type)?"Pay başı fiyat":"Adet/gram başı fiyat"]].map(([k,l])=>`<label style="flex:1;margin:0;text-align:center;padding:6px 4px;font-size:12px;cursor:pointer" class="${(a.costTip||"toplam")===k?"segon":""}"><input type="radio" name="costTip" value="${k}" ${(a.costTip||"toplam")===k?"checked":""} style="display:none">${l}</label>`).join("")}</div>
-    <div data-costbox="toplam" style="display:${(a.costTip||"toplam")==="toplam"?"flex":"none"};gap:8px"><input name="cost" inputmode="decimal" value="${v("cost")}" style="flex:2" placeholder="ör. 250000"><select style="flex:1" name="costCur">${["TRY","USD","EUR"].map(c=>`<option value="${c}" ${(a.costCur||"TRY")===c?"selected":""}>${c==="TRY"?"TL":c}</option>`).join("")}</select></div>
-    <div data-costbox="birim" style="display:${(a.costTip||"toplam")==="birim"?"flex":"none"};gap:8px"><input name="costBirim" inputmode="decimal" value="${v("costBirim")}" style="flex:2" placeholder="ör. 52,40"><select style="flex:1" name="costCurBirim">${["TRY","USD","EUR"].map(c=>`<option value="${c}" ${(a.costCur||"TRY")===c?"selected":""}>${c==="TRY"?"TL":c}</option>`).join("")}</select></div>
+    <div data-costbox="toplam" style="display:${(a.costTip||"toplam")==="toplam"?"flex":"none"};gap:8px"><input name="cost" inputmode="decimal" value="${costTop}" style="flex:2" placeholder="ör. 250000"><select style="flex:1" name="costCur">${["TRY","USD","EUR"].map(c=>`<option value="${c}" ${(a.costCur||"TRY")===c?"selected":""}>${c==="TRY"?"TL":c}</option>`).join("")}</select></div>
+    <div data-costbox="birim" style="display:${(a.costTip||"toplam")==="birim"?"flex":"none"};gap:8px"><input name="costBirim" inputmode="decimal" value="${costBirimV}" style="flex:2" placeholder="ör. 52,40"><select style="flex:1" name="costCurBirim">${["TRY","USD","EUR"].map(c=>`<option value="${c}" ${(a.costCur||"TRY")===c?"selected":""}>${c==="TRY"?"TL":c}</option>`).join("")}</select></div>
     ${(()=>{ const kh = a.id ? kzHesap(a) : null; return kh ? `<p class="${kh.oran>=0?"pos":"neg"}" style="font-size:13px;margin:6px 0 0">Bu maliyetle: ${yuzde(kh.oran,2)} ${kh.oran>=0?"kâr":"zarar"} (${(kh.tutar>=0?"+":"−")+khPara(kh)}). Rakam yanlışsa \"Toplam ödediğim\" ile \"birim fiyat\" seçimini kontrol edin.</p>` : ""; })()}
     <label>Alış tarihi</label><input name="date" type="date" value="${v("date")}">`}
     <button class="btn" type="submit">${a.id?"Kaydet":"Ekle"}</button>
