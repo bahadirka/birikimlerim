@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 101; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 102; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:102, t:"2026-12-29", n:["USD/EUR görünümünde TL fonlarının günlük değişimi, o günkü kur hareketiyle düzeltilmiş olarak gösterilir"]},
   {s:101, t:"2026-12-27", n:["Kripto değeri dolar fiyatından hesaplanır; dolar karşılığı ile TL değeri tutarlı olur"]},
   {s:100, t:"2026-12-27", n:["Ekle sekmesi açıkken de fiyatlar (kripto dahil) güncellenir; yazılan değerler korunur"]},
   {s:99, t:"2026-12-27", n:["Toplu işlem ekle: satır satır yapıştırılan fon alış/satışları tek seferde kaydedilir (TEB)"]},
@@ -3227,7 +3228,9 @@ const kurumAdi = a => kurumAd(a) || "Diğer";
    Fon döviz fiyatı = TEFAS TL fiyatı ÷ bir önceki iş gününün TCMB döviz alış kuru (bugün ve önceki fiyat günü için). */
 function dovizFonCh(a){
   if (!(a.type==="fon"||a.type==="bes") || a.hesap) return null;
-  const pb = a.tutarCur; if (!pb || pb==="TRY") return null;
+  // TL fonu, dolar/euro görünümünde de o para biriminin günlük kur hareketiyle hesaplanır (TL getirisi kur kaybıyla dengelenir)
+  const pb = (a.tutarCur && a.tutarCur!=="TRY") ? a.tutarCur : gosterPB;
+  if (!pb || pb==="TRY") return null;
   const cf = canliFiyat(a), t = canli?.tcmb; if (!cf || cf.ch==null || !cf.t || !t) return null;
   const g = Object.keys(t).filter(x => x < cf.t && t[x]?.[pb]?.da).sort(); if (g.length < 2) return null;
   const k1 = t[g[g.length-1]][pb].da, k0 = t[g[g.length-2]][pb].da;
