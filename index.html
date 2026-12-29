@@ -229,8 +229,9 @@ const CFG = {
   appId: "1:743195441381:web:c86b94de22c43fcd9b7c0c",
 };
 const CONFIGURED = !CFG.apiKey.startsWith("BURAYA");
-const SURUM = 102; // her güncellemede artırılır (version.json ile aynı)
+const SURUM = 103; // her güncellemede artırılır (version.json ile aynı)
 const SURUM_NOTLARI = [
+  {s:103, t:"2026-12-29", n:["TL görünümünde TL fonlarının günlük değişimi dolar bazında hesaplanıp bugünkü kurla TL'ye çevrilir; TL ve USD satırları aynı hikâyeyi anlatır"]},
   {s:102, t:"2026-12-29", n:["USD/EUR görünümünde TL fonlarının günlük değişimi, o günkü kur hareketiyle düzeltilmiş olarak gösterilir"]},
   {s:101, t:"2026-12-27", n:["Kripto değeri dolar fiyatından hesaplanır; dolar karşılığı ile TL değeri tutarlı olur"]},
   {s:100, t:"2026-12-27", n:["Ekle sekmesi açıkken de fiyatlar (kripto dahil) güncellenir; yazılan değerler korunur"]},
@@ -3237,13 +3238,17 @@ function dovizFonCh(a){
   return {pb, ch: ((1 + cf.ch/100) / (k1/k0) - 1) * 100, k1};
 }
 /* Gösterilecek günlük yüzde: TL dışında bir para birimi seçiliyse döviz fonları kendi para biriminde */
+/* TL fonu (yurt içi, TL cinsi): TL görünümünde de günlük değişim dolar bazında hesaplanıp bugünkü kurla TL'ye çevrilir */
+const tlFonMu = a => (a.type==="fon"||a.type==="bes") && !a.hesap && (!a.tutarCur || a.tutarCur==="TRY");
 function gunlukCh(a){
+  if (gosterPB==="TRY" && tlFonMu(a)){ const e = gosterPB; gosterPB = "USD"; const f = dovizFonCh(a); gosterPB = e; if (f) return {ch: f.ch, pb: "TRY"}; }
   if (gosterPB!=="TRY"){ const f = dovizFonCh(a); if (f) return {ch: f.ch, pb: f.pb}; }
   const ch = a.type==="kripto" ? prices.crypto[cgId(a.symbol)]?.ch : canliFiyat(a)?.ch;
   return ch==null ? null : {ch: +ch, pb: "TRY"};
 }
 function gunlukTL(a){
   const d = degerTL(a); if (!d || isBA(a) || a.odendi) return null;
+  if (gosterPB==="TRY" && tlFonMu(a)){ const e = gosterPB; gosterPB = "USD"; try { return gunlukTL(a); } finally { gosterPB = e; } }
   if (gosterPB!=="TRY"){   // döviz fonu: değişim fonun döviz fiyatından; TL karşılığı bugünkü kurla (ekranda seçili para birimine çevrilir)
     const f = dovizFonCh(a), cf = f && canliFiyat(a);
     if (f && cf){ const vFx = cf.p / f.k1 * (+a.qty||0), k = kurTL(f.pb); if (k) return vFx * f.ch / (100 + f.ch) * k; }
